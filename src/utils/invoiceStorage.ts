@@ -244,12 +244,71 @@ export function saveSellerProfile(profile: SellerProfile): void {
   }
 }
 
+function normalizeQuotation(raw: unknown): QuotationDocument | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<QuotationDocument>;
+  if (!candidate.meta || typeof candidate.meta.quotationNo !== 'string') return null;
+
+  const rawItems = Array.isArray(candidate.items) ? candidate.items : [];
+  const items: QuotationLineItem[] =
+    rawItems.length > 0
+      ? rawItems.map((it, idx) => ({
+          id: typeof it?.id === 'string' && it.id ? it.id : `item-${Date.now()}-${idx}`,
+          description: typeof it?.description === 'string' ? it.description : '',
+          specification: typeof it?.specification === 'string' ? it.specification : '',
+          unit: typeof it?.unit === 'string' && it.unit ? it.unit : 'PCS',
+          quantity: Number.isFinite(Number(it?.quantity)) ? Math.max(0, Number(it.quantity)) : 0,
+          rate: Number.isFinite(Number(it?.rate)) ? Math.max(0, Number(it.rate)) : 0,
+        }))
+      : [
+          {
+            id: `item-${Date.now()}`,
+            description: '',
+            specification: '',
+            unit: 'PCS',
+            quantity: 1,
+            rate: 0,
+          },
+        ];
+
+  return {
+    id: typeof candidate.id === 'string' && candidate.id ? candidate.id : `qt-${Date.now()}`,
+    updatedAt:
+      typeof candidate.updatedAt === 'string' ? candidate.updatedAt : new Date().toISOString(),
+    seller: {
+      ...DEFAULT_SELLER_PROFILE,
+      ...(candidate.seller && typeof candidate.seller === 'object' ? candidate.seller : {}),
+    },
+    client: {
+      name: typeof candidate.client?.name === 'string' ? candidate.client.name : '',
+      address: typeof candidate.client?.address === 'string' ? candidate.client.address : '',
+    },
+    meta: {
+      quotationNo: String(candidate.meta.quotationNo),
+      date:
+        typeof candidate.meta.date === 'string' && candidate.meta.date
+          ? candidate.meta.date
+          : formatSlashDate(new Date()),
+      discount: Number.isFinite(Number(candidate.meta.discount))
+        ? Math.max(0, Number(candidate.meta.discount))
+        : 0,
+      vatPercent: Number.isFinite(Number(candidate.meta.vatPercent))
+        ? Math.max(0, Number(candidate.meta.vatPercent))
+        : 5,
+    },
+    items,
+  };
+}
+
 export function loadSavedQuotations(): QuotationDocument[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.SAVED_QUOTATIONS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((entry) => normalizeQuotation(entry))
+      .filter((entry): entry is QuotationDocument => entry !== null);
   } catch {
     return [];
   }
@@ -286,11 +345,7 @@ export function loadActiveDraft(): QuotationDocument | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.ACTIVE_DRAFT);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.meta && 'quotationNo' in parsed.meta && parsed.client) {
-      return parsed;
-    }
-    return null;
+    return normalizeQuotation(JSON.parse(raw));
   } catch {
     return null;
   }

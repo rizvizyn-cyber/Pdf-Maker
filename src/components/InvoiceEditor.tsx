@@ -55,6 +55,7 @@ interface InvoiceEditorProps {
   onSaveCurrentQuotation: () => void;
   onCreateNewQuotation: () => void;
   onLoadSampleQuotation: () => void;
+  onAutoSaveCompanyDefaults: (seller: SellerProfile) => void;
   onSaveCompanyDefaults: (seller: SellerProfile) => void;
   onResetCompanyDefaults: () => void;
   onDownloadPdf: () => void;
@@ -125,6 +126,7 @@ export function InvoiceEditor({
   onSaveCurrentQuotation,
   onCreateNewQuotation,
   onLoadSampleQuotation,
+  onAutoSaveCompanyDefaults,
   onSaveCompanyDefaults,
   onResetCompanyDefaults,
   onDownloadPdf,
@@ -172,10 +174,14 @@ export function InvoiceEditor({
   };
 
   const updateSeller = <K extends keyof SellerProfile>(field: K, value: SellerProfile[K]) => {
-    onChangeInvoice((prev) => ({
-      ...prev,
-      seller: { ...prev.seller, [field]: value },
-    }));
+    onChangeInvoice((prev) => {
+      const nextSeller = { ...prev.seller, [field]: value };
+      onAutoSaveCompanyDefaults(nextSeller);
+      return {
+        ...prev,
+        seller: nextSeller,
+      };
+    });
   };
 
   const updateItem = (id: string, patch: Partial<QuotationLineItem>) => {
@@ -288,6 +294,19 @@ export function InvoiceEditor({
             >
               <FolderOpen className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
               History
+            </motion.button>
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              onClick={() => onGoToStep(4)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                step === 4
+                  ? 'border-blue-600/50 bg-blue-600/10 text-blue-600 dark:text-blue-400'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              Company
             </motion.button>
             <button
               type="button"
@@ -465,10 +484,11 @@ export function InvoiceEditor({
                     type="number"
                     min="0"
                     step="any"
-                    value={invoice.meta.discount}
-                    onChange={(e) =>
-                      updateMeta('discount', Math.max(0, parseFloat(e.target.value) || 0))
-                    }
+                    value={invoice.meta.discount === 0 ? '' : invoice.meta.discount}
+                    onChange={(e) => {
+                      const parsed = parseFloat(e.target.value);
+                      updateMeta('discount', Number.isFinite(parsed) ? Math.max(0, parsed) : 0);
+                    }}
                     placeholder="0.00"
                     className={`${inputClass} font-mono-tabular`}
                   />
@@ -749,10 +769,14 @@ export function InvoiceEditor({
                               type="number"
                               step="any"
                               min="0"
-                              value={item.quantity}
-                              onChange={(e) =>
-                                updateItem(item.id, { quantity: parseFloat(e.target.value) || 0 })
-                              }
+                              value={item.quantity === 0 ? '' : item.quantity}
+                              onChange={(e) => {
+                                const parsed = parseFloat(e.target.value);
+                                updateItem(item.id, {
+                                  quantity: Number.isFinite(parsed) ? Math.max(0, parsed) : 0,
+                                });
+                              }}
+                              placeholder="0"
                               aria-label={`Item ${idx + 1} quantity`}
                               className={`${cellInputClass} px-1.5 text-right font-mono-tabular`}
                             />
@@ -763,10 +787,14 @@ export function InvoiceEditor({
                               type="number"
                               step="any"
                               min="0"
-                              value={item.rate}
-                              onChange={(e) =>
-                                updateItem(item.id, { rate: parseFloat(e.target.value) || 0 })
-                              }
+                              value={item.rate === 0 ? '' : item.rate}
+                              onChange={(e) => {
+                                const parsed = parseFloat(e.target.value);
+                                updateItem(item.id, {
+                                  rate: Number.isFinite(parsed) ? Math.max(0, parsed) : 0,
+                                });
+                              }}
+                              placeholder="0.00"
                               aria-label={`Item ${idx + 1} rate`}
                               className={`${cellInputClass} px-1.5 text-right font-mono-tabular`}
                             />
@@ -886,10 +914,14 @@ export function InvoiceEditor({
                           type="number"
                           step="any"
                           min="0"
-                          value={item.quantity}
-                          onChange={(e) =>
-                            updateItem(item.id, { quantity: parseFloat(e.target.value) || 0 })
-                          }
+                          value={item.quantity === 0 ? '' : item.quantity}
+                          onChange={(e) => {
+                            const parsed = parseFloat(e.target.value);
+                            updateItem(item.id, {
+                              quantity: Number.isFinite(parsed) ? Math.max(0, parsed) : 0,
+                            });
+                          }}
+                          placeholder="0"
                           className={`${inputClass} font-mono-tabular`}
                         />
                       </div>
@@ -899,10 +931,14 @@ export function InvoiceEditor({
                           type="number"
                           step="any"
                           min="0"
-                          value={item.rate}
-                          onChange={(e) =>
-                            updateItem(item.id, { rate: parseFloat(e.target.value) || 0 })
-                          }
+                          value={item.rate === 0 ? '' : item.rate}
+                          onChange={(e) => {
+                            const parsed = parseFloat(e.target.value);
+                            updateItem(item.id, {
+                              rate: Number.isFinite(parsed) ? Math.max(0, parsed) : 0,
+                            });
+                          }}
+                          placeholder="0.00"
                           className={`${inputClass} font-mono-tabular`}
                         />
                       </div>
@@ -939,7 +975,7 @@ export function InvoiceEditor({
                   </div>
                   <div className="min-w-0">
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      VAT {invoice.meta.vatPercent.toFixed(2)}%
+                      VAT {(Number.isFinite(invoice.meta.vatPercent) ? invoice.meta.vatPercent : 0).toFixed(2)}%
                     </div>
                     <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono-tabular mt-0.5 truncate">
                       {formatCurrency(totals.vatAmount)}
@@ -1034,9 +1070,14 @@ export function InvoiceEditor({
 
               {/* Defaults Header */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Company Branding (English &amp; Arabic)
-                </h3>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Company Name &amp; Branding (Auto-Saved)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Any changes here update your live PDF and save automatically for future quotations.
+                  </p>
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"

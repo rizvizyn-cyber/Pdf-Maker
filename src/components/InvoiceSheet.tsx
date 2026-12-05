@@ -57,100 +57,120 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
           }}
         >
           {/* Left: English Company Header */}
-          <div style={{ width: '295px', minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: '25px',
-                fontWeight: 800,
-                color: navy,
-                lineHeight: 1.05,
-                letterSpacing: '-0.3px',
-                fontFamily: "'Plus Jakarta Sans', Arial, sans-serif",
-                ...wrapTextStyle,
-              }}
-            >
-              {seller.companyNamePrimary}
-            </div>
-            <div
-              style={{
-                fontSize: '24px',
-                fontWeight: 800,
-                color: orange,
-                lineHeight: 1.08,
-                letterSpacing: '-0.2px',
-                fontFamily: "'Plus Jakarta Sans', Arial, sans-serif",
-                marginTop: '2px',
-                ...wrapTextStyle,
-              }}
-            >
-              {seller.companyNameSecondary}
-            </div>
-
-            <div
-              style={{
-                height: '1.5px',
-                backgroundColor: orange,
-                width: '100%',
-                marginTop: '8px',
-                marginBottom: '10px',
-              }}
-            />
-
-            {/* Phone */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {seller.companyNamePrimary.trim() && (
               <div
                 style={{
-                  width: '22px',
-                  height: '22px',
-                  borderRadius: '9999px',
-                  backgroundColor: navy,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="#ffffff">
-                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-                </svg>
-              </div>
-              <span
-                style={{
-                  fontSize: '15px',
-                  fontWeight: 700,
-                  color: '#0f172a',
-                  fontVariantNumeric: 'tabular-nums',
+                  fontSize:
+                    seller.companyNamePrimary.length > 28
+                      ? '18px'
+                      : seller.companyNamePrimary.length > 20
+                        ? '21px'
+                        : '25px',
+                  fontWeight: 800,
+                  color: navy,
+                  lineHeight: 1.08,
+                  letterSpacing: '-0.3px',
+                  fontFamily: "'Plus Jakarta Sans', Arial, sans-serif",
                   ...wrapTextStyle,
                 }}
               >
-                {seller.phone}
-              </span>
-            </div>
-
-            {/* English Address */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {seller.companyNamePrimary}
+              </div>
+            )}
+            {seller.companyNameSecondary.trim() && (
               <div
                 style={{
-                  width: '22px',
-                  height: '22px',
-                  borderRadius: '9999px',
-                  backgroundColor: navy,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
+                  fontSize:
+                    seller.companyNameSecondary.length > 26
+                      ? '18px'
+                      : seller.companyNameSecondary.length > 18
+                        ? '21px'
+                        : '24px',
+                  fontWeight: 800,
+                  color: orange,
+                  lineHeight: 1.1,
+                  letterSpacing: '-0.2px',
+                  fontFamily: "'Plus Jakarta Sans', Arial, sans-serif",
+                  marginTop: '2px',
+                  ...wrapTextStyle,
                 }}
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.4">
-                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-                  <circle cx="12" cy="10" r="3" fill="#ffffff" />
-                </svg>
+                {seller.companyNameSecondary}
               </div>
-              <div style={{ fontSize: '12px', lineHeight: 1.35, color: '#0f172a', ...wrapTextStyle }}>
-                <div>{seller.addressLine1}</div>
-                <div>{seller.addressLine2}</div>
+            )}
+
+            {(seller.companyNamePrimary.trim() || seller.companyNameSecondary.trim()) && (
+              <div
+                style={{
+                  height: '1.5px',
+                  backgroundColor: orange,
+                  width: '100%',
+                  marginTop: '8px',
+                  marginBottom: '10px',
+                }}
+              />
+            )}
+
+            {/* Phone */}
+            {seller.phone.trim() && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                <div
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '9999px',
+                    backgroundColor: navy,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="#ffffff">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                  </svg>
+                </div>
+                <span
+                  style={{
+                    fontSize: '15px',
+                    fontWeight: 700,
+                    color: '#0f172a',
+                    fontVariantNumeric: 'tabular-nums',
+                    ...wrapTextStyle,
+                  }}
+                >
+                  {seller.phone}
+                </span>
               </div>
-            </div>
+            )}
+
+            {/* English Address */}
+            {(seller.addressLine1.trim() || seller.addressLine2.trim()) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '9999px',
+                    backgroundColor: navy,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.4">
+                    <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                    <circle cx="12" cy="10" r="3" fill="#ffffff" />
+                  </svg>
+                </div>
+                <div style={{ fontSize: '12px', lineHeight: 1.35, color: '#0f172a', ...wrapTextStyle }}>
+                  {seller.addressLine1.trim() && <div>{seller.addressLine1}</div>}
+                  {seller.addressLine2.trim() && <div>{seller.addressLine2}</div>}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Center Emblem */}
@@ -163,79 +183,87 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
           </div>
 
           {/* Right: Arabic Company Header */}
-          <div style={{ width: '295px', minWidth: 0, textAlign: 'right' }}>
-            <div
-              dir="rtl"
-              style={{
-                fontSize: '29px',
-                fontWeight: 800,
-                color: navy,
-                lineHeight: 1.15,
-                fontFamily: "'Noto Sans Arabic', Arial, sans-serif",
-                ...wrapTextStyle,
-              }}
-            >
-              {seller.companyArabicPrimary}
-            </div>
-            <div
-              dir="rtl"
-              style={{
-                fontSize: '18.5px',
-                fontWeight: 700,
-                color: orange,
-                lineHeight: 1.25,
-                fontFamily: "'Noto Sans Arabic', Arial, sans-serif",
-                marginTop: '3px',
-                ...wrapTextStyle,
-              }}
-            >
-              {seller.companyArabicSecondary}
-            </div>
-
-            <div
-              style={{
-                height: '1.5px',
-                backgroundColor: orange,
-                width: '100%',
-                marginTop: '8px',
-                marginBottom: '14px',
-              }}
-            />
-
-            {/* Arabic Address */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+          <div style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
+            {seller.companyArabicPrimary.trim() && (
               <div
                 dir="rtl"
                 style={{
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  lineHeight: 1.45,
-                  color: '#0f172a',
+                  fontSize: seller.companyArabicPrimary.length > 22 ? '23px' : '29px',
+                  fontWeight: 800,
+                  color: navy,
+                  lineHeight: 1.15,
                   fontFamily: "'Noto Sans Arabic', Arial, sans-serif",
                   ...wrapTextStyle,
                 }}
               >
-                <div>{seller.addressArabicLine1}</div>
-                <div>{seller.addressArabicLine2}</div>
+                {seller.companyArabicPrimary}
               </div>
+            )}
+            {seller.companyArabicSecondary.trim() && (
               <div
+                dir="rtl"
                 style={{
-                  width: '22px',
-                  height: '22px',
-                  borderRadius: '9999px',
-                  backgroundColor: navy,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
+                  fontSize: seller.companyArabicSecondary.length > 28 ? '15.5px' : '18.5px',
+                  fontWeight: 700,
+                  color: orange,
+                  lineHeight: 1.25,
+                  fontFamily: "'Noto Sans Arabic', Arial, sans-serif",
+                  marginTop: '3px',
+                  ...wrapTextStyle,
                 }}
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.4">
-                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-                  <circle cx="12" cy="10" r="3" fill="#ffffff" />
-                </svg>
+                {seller.companyArabicSecondary}
               </div>
-            </div>
+            )}
+
+            {(seller.companyArabicPrimary.trim() || seller.companyArabicSecondary.trim()) && (
+              <div
+                style={{
+                  height: '1.5px',
+                  backgroundColor: orange,
+                  width: '100%',
+                  marginTop: '8px',
+                  marginBottom: '14px',
+                }}
+              />
+            )}
+
+            {/* Arabic Address */}
+            {(seller.addressArabicLine1.trim() || seller.addressArabicLine2.trim()) && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+                <div
+                  dir="rtl"
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    lineHeight: 1.45,
+                    color: '#0f172a',
+                    fontFamily: "'Noto Sans Arabic', Arial, sans-serif",
+                    ...wrapTextStyle,
+                  }}
+                >
+                  {seller.addressArabicLine1.trim() && <div>{seller.addressArabicLine1}</div>}
+                  {seller.addressArabicLine2.trim() && <div>{seller.addressArabicLine2}</div>}
+                </div>
+                <div
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '9999px',
+                    backgroundColor: navy,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.4">
+                    <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                    <circle cx="12" cy="10" r="3" fill="#ffffff" />
+                  </svg>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -457,16 +485,20 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
               </div>
 
               <div style={{ width: '100%', position: 'relative', zIndex: 1 }}>
-                {lines.map((line, idx) => (
+                {lines.map((line, idx) => {
+                  const rowMinHeight =
+                    lines.length <= 3 ? '58px' : lines.length <= 6 ? '40px' : '32px';
+                  const rowFontSize = lines.length <= 6 ? '12.5px' : '11.5px';
+                  return (
                   <div
                     key={line.id}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      fontSize: '12.5px',
+                      fontSize: rowFontSize,
                       fontVariantNumeric: 'tabular-nums',
                       borderBottom: lines.length > 1 ? `1px solid #e2e8f0` : 'none',
-                      minHeight: '62px',
+                      minHeight: rowMinHeight,
                     }}
                   >
                     <div
@@ -559,7 +591,8 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       {formatCurrency(line.total)}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -800,7 +833,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                     color: navy,
                   }}
                 >
-                  VAT {meta.vatPercent.toFixed(2)}%
+                  VAT {(Number.isFinite(meta.vatPercent) ? meta.vatPercent : 0).toFixed(2)}%
                 </div>
                 <div
                   style={{
@@ -829,8 +862,16 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                   gap: '8px',
                 }}
               >
-                <span style={{ fontSize: '17px', fontWeight: 800 }}>Grand Total (AED)</span>
-                <span style={{ fontSize: '21px', fontWeight: 800 }}>
+                <span style={{ fontSize: '15.5px', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                  Grand Total (AED)
+                </span>
+                <span
+                  style={{
+                    fontSize: totals.grandTotal >= 1000000 ? '18px' : '20px',
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {formatCurrency(totals.grandTotal)}
                 </span>
               </div>

@@ -458,6 +458,11 @@ export default function App() {
     showToast('Removed saved client');
   };
 
+  const handleAutoSaveCompanyDefaults = (seller: SellerProfile) => {
+    setSellerDefaults(seller);
+    saveSellerProfile(seller);
+  };
+
   const handleSaveCompanyDefaults = (seller: SellerProfile) => {
     setSellerDefaults(seller);
     saveSellerProfile(seller);
@@ -519,6 +524,24 @@ export default function App() {
             >
               Items ({quotation.items.length})
               {step === 3 && (
+                <motion.span
+                  layoutId="nav-active-underline"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-600 dark:bg-blue-500"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => goToStep(4)}
+              className={`relative h-full inline-flex items-center whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                step === 4
+                  ? 'text-slate-900 dark:text-slate-100 font-semibold'
+                  : 'hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              Company
+              {step === 4 && (
                 <motion.span
                   layoutId="nav-active-underline"
                   transition={{ type: 'spring', stiffness: 460, damping: 36 }}
@@ -656,6 +679,7 @@ export default function App() {
               onSaveCurrentQuotation={handleSaveCurrentQuotation}
               onCreateNewQuotation={handleCreateNewQuotation}
               onLoadSampleQuotation={handleLoadSampleQuotation}
+              onAutoSaveCompanyDefaults={handleAutoSaveCompanyDefaults}
               onSaveCompanyDefaults={handleSaveCompanyDefaults}
               onResetCompanyDefaults={handleResetCompanyDefaults}
               onDownloadPdf={handleDownloadPdf}

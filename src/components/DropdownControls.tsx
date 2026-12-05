@@ -28,6 +28,7 @@ interface PopoverRect {
   top: number;
   left: number;
   width: number;
+  maxHeight: number;
   openUp: boolean;
 }
 
@@ -49,16 +50,19 @@ function usePopoverPosition(
       const el = triggerRef.current;
       if (!el) return;
       const box = el.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - box.bottom;
-      const openUp = spaceBelow < estimatedHeight && box.top > estimatedHeight;
-      const width = Math.max(box.width, minMenuWidth);
+      const spaceBelow = window.innerHeight - box.bottom - 12;
+      const spaceAbove = box.top - 12;
+      const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+      const width = Math.min(Math.max(box.width, minMenuWidth), window.innerWidth - 16);
       const maxLeft = Math.max(8, window.innerWidth - width - 8);
-      const left = Math.min(box.left, maxLeft);
+      const left = Math.max(8, Math.min(box.left, maxLeft));
+      const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow);
 
       setRect({
         top: openUp ? box.top - 6 : box.bottom + 6,
         left,
         width,
+        maxHeight,
         openUp,
       });
     };
@@ -203,9 +207,10 @@ export function DropdownSelect({
                   bottom: position.openUp ? window.innerHeight - position.top : undefined,
                   left: position.left,
                   width: position.width,
+                  maxHeight: position.maxHeight,
                   zIndex: 80,
                 }}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl overflow-hidden"
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl overflow-hidden flex flex-col"
               >
                 {searchable && (
                   <div className="p-2 border-b border-slate-200 dark:border-slate-800">
@@ -488,10 +493,11 @@ export function DatePickerDropdown({
                   top: position.openUp ? undefined : position.top,
                   bottom: position.openUp ? window.innerHeight - position.top : undefined,
                   left: position.left,
-                  width: 288,
+                  width: Math.min(288, window.innerWidth - 16),
+                  maxHeight: position.maxHeight,
                   zIndex: 80,
                 }}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-3 space-y-3"
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-3 space-y-3 overflow-y-auto"
               >
                 {/* Calendar Header */}
                 <div className="flex items-center justify-between gap-2">
