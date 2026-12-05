@@ -196,6 +196,48 @@ service cloud.firestore {
       return existsAfter(/databases/$(database)/documents/workspaces/$(ownerUid)/staff/$(staffId)/quotations/$(quotationId));
     }
 
+    function isValidGlobalQuotation(data, quotationId) {
+      return data.keys().hasAll([
+          'id', 'quotationNo', 'date', 'clientName', 'clientAddress',
+          'discount', 'deliveryCharges', 'vatPercent', 'subtotal', 'grandTotal', 'itemCount',
+          'staffId', 'staffName', 'seller', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == quotationId
+        && data.quotationNo is string && data.quotationNo == quotationId
+        && data.date is string && data.date.size() <= 32
+        && data.clientName is string && data.clientName.size() <= 180
+        && data.clientAddress is string && data.clientAddress.size() <= 400
+        && data.discount is number && data.discount >= 0
+        && data.deliveryCharges is number && data.deliveryCharges >= 0
+        && data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100
+        && data.subtotal is number && data.subtotal >= 0
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 200
+        && data.staffId is string && data.staffId.size() <= 128
+        && data.staffName is string && data.staffName.size() <= 120
+        && isValidSellerMap(data.seller)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGlobalQuotationItem(data, quotationId, itemId) {
+      return data.keys().hasAll([
+          'id', 'quotationId', 'sortOrder',
+          'description', 'specification', 'unit', 'quantity', 'rate',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == itemId
+        && isValidId(data.quotationId) && data.quotationId == quotationId
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 200
+        && data.description is string && data.description.size() <= 400
+        && data.specification is string && data.specification.size() <= 300
+        && data.unit is string && data.unit.size() <= 24
+        && data.quantity is number && data.quantity >= 0
+        && data.rate is number && data.rate >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Root Workspace
     match /workspaces/{ownerUid} {
       allow get: if isValidId(ownerUid) && isOwner(ownerUid);
@@ -346,6 +388,47 @@ service cloud.firestore {
               && parentStaffExists(ownerUid, staffId);
           }
         }
+      }
+    }
+
+    // Global Shared Settings (Live Counter)
+    match /settings/{docId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn()
+        && docId == 'quotationCounter'
+        && incoming().currentNumber is number
+        && incoming().currentNumber >= 1
+        && incoming().updatedAt is timestamp;
+      allow update: if isSignedIn()
+        && docId == 'quotationCounter'
+        && incoming().currentNumber is number
+        && incoming().currentNumber >= 1
+        && incoming().currentNumber >= existing().currentNumber
+        && incoming().updatedAt is timestamp;
+      allow delete: if false;
+    }
+
+    // Global Duplicate-Proof Quotations Collection
+    match /quotations/{quotationId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(quotationId)
+        && !exists(/databases/$(database)/documents/quotations/$(quotationId))
+        && isValidGlobalQuotation(incoming(), quotationId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn();
+
+      match /items/{itemId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn()
+          && isValidId(itemId)
+          && isValidGlobalQuotationItem(incoming(), quotationId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/quotations/$(quotationId));
+        allow update, delete: if isSignedIn();
       }
     }
   }

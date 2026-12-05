@@ -53,18 +53,23 @@ import {
   upsertLocalAccount,
 } from './utils/accountStorage';
 import {
+  atomicClaimAndSaveQuotation,
   CloudQuotationSummary,
   CloudStaffBundle,
   createStaffProfileInCloud,
   deleteClientFromCloud,
+  deleteGlobalQuotation,
   deleteQuotationWithItemsFromCloud,
   deleteStaffProfileInCloud,
   ensureWorkspaceDoc,
+  fetchGlobalQuotationWithItems,
   fetchQuotationWithItemsFromCloud,
   fetchStaffProfiles,
   migrateSingleLocalAccountToCloudIfEmpty,
   saveClientToCloud,
   saveQuotationWithItemsToCloud,
+  subscribeGlobalQuotationCounter,
+  subscribeGlobalQuotations,
   subscribeStaffClients,
   subscribeStaffProfiles,
   subscribeStaffQuotations,
@@ -255,7 +260,6 @@ export default function App() {
   cloudStaffBundlesRef.current = cloudStaffBundles;
 
   const lastKnownTodayRef = useRef<string>(formatSlashDate(new Date()));
-  const customDateOverrideRef = useRef<boolean>(false);
 
   const cloudQuotationSummariesRef = useRef<CloudQuotationSummary[]>([]);
 
@@ -452,9 +456,6 @@ export default function App() {
 
     hasEditedCurrentDocRef.current = false;
     lastKnownTodayRef.current = todayStr;
-    customDateOverrideRef.current = Boolean(
-      options?.initialQuotation?.meta.date && options.initialQuotation.meta.date !== todayStr
-    );
     lastSyncedSellerSigRef.current = buildSellerSyncSignature(mergedSeller);
 
     upsertLocalAccount(user);
@@ -496,11 +497,16 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
     let unsubscribeProfiles: Unsubscribe | null = null;
+    let unsubscribeCounter: Unsubscribe | null = null;
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
       if (unsubscribeProfiles) {
         unsubscribeProfiles();
         unsubscribeProfiles = null;
+      }
+      if (unsubscribeCounter) {
+        unsubscribeCounter();
+        unsubscribeCounter = null;
       }
 
       if (!isMounted) return;
@@ -566,27 +572,6 @@ export default function App() {
                 return;
               }
 
-              setNextQuotationNo(matched.nextQuotationNo);
-              saveNextQuotationNumber(matched.account.id, matched.nextQuotationNo);
-
-              if (
-                !hasEditedCurrentDocRef.current &&
-                !hasMeaningfulQuotationContent(quotationRef.current) &&
-                quotationRef.current.meta.quotationNo !== matched.nextQuotationNo
-              ) {
-                setQuotation((prev) => {
-                  const updated = {
-                    ...prev,
-                    meta: {
-                      ...prev.meta,
-                      quotationNo: matched.nextQuotationNo,
-                    },
-                  };
-                  quotationRef.current = updated;
-                  return updated;
-                });
-              }
-
               const remoteSellerSig = buildSellerSyncSignature(matched.seller);
               if (remoteSellerSig !== lastSyncedSellerSigRef.current) {
                 lastSyncedSellerSigRef.current = remoteSellerSig;
@@ -605,6 +590,40 @@ export default function App() {
             onError: handleListenerError,
           }
         );
+
+        if (!unsubscribeCounter) {
+          try {
+            unsubscribeCounter = subscribeGlobalQuotationCounter(
+              (num) => {
+                if (!isMounted) return;
+                const numStr = String(num);
+                setNextQuotationNo(numStr);
+                if (
+                  !hasEditedCurrentDocRef.current &&
+                  !hasMeaningfulQuotationContent(quotationRef.current)
+                ) {
+                  setQuotation((prev) => {
+                    if (prev.meta.quotationNo === numStr) return prev;
+                    const updated = {
+                      ...prev,
+                      meta: {
+                        ...prev.meta,
+                        quotationNo: numStr,
+                      },
+                    };
+                    quotationRef.current = updated;
+                    return updated;
+                  });
+                }
+              },
+              {
+                onError: (err) => console.warn('Global counter subscription error:', err),
+              }
+            );
+          } catch (counterErr) {
+            console.warn('Global counter subscription init error:', counterErr);
+          }
+        }
       } catch (err) {
         if (!isMounted) return;
         setSyncError(extractReadableSyncError(err));
@@ -621,6 +640,9 @@ export default function App() {
       unsubscribeAuth();
       if (unsubscribeProfiles) {
         unsubscribeProfiles();
+      }
+      if (unsubscribeCounter) {
+        unsubscribeCounter();
       }
     };
   }, []);
@@ -648,58 +670,59 @@ export default function App() {
     );
 
     const localLogo = loadSellerProfile(staffId).customLogoDataUrl ?? null;
-    const unsubQuotations = subscribeStaffQuotations(
-      ownerUid,
-      staffId,
+    const unsubQuotations = subscribeGlobalQuotations(
       localLogo,
       async (summaries) => {
-      if (isCancelled) return;
-      cloudQuotationSummariesRef.current = summaries;
+        if (isCancelled) return;
+        cloudQuotationSummariesRef.current = summaries;
 
-      const prevDocs = savedQuotationsRef.current;
-      const prevMap = new Map<string, QuotationDocument>();
-      for (const prevDoc of prevDocs) {
-        prevMap.set(toSafeFirestoreId(prevDoc.id, 'qt'), prevDoc);
+        const prevDocs = savedQuotationsRef.current;
+        const prevMap = new Map<string, QuotationDocument>();
+        for (const prevDoc of prevDocs) {
+          prevMap.set(toSafeFirestoreId(prevDoc.id, 'qt'), prevDoc);
+        }
+
+        const currentLiveDoc = quotationRef.current;
+        const currentLiveSafeId = toSafeFirestoreId(currentLiveDoc.id, 'qt');
+
+        const mergedDocs: QuotationDocument[] = summaries.map((sum) => {
+          const cachedDoc = prevMap.get(sum.id);
+          const sameAsLive =
+            currentLiveSafeId === sum.id && currentLiveDoc.items.length > 0;
+          const cachedIsFresh =
+            cachedDoc &&
+            cachedDoc.items.length > 0 &&
+            cachedDoc.updatedAt === sum.updatedAt;
+          const preservedItems = sameAsLive
+            ? currentLiveDoc.items
+            : cachedIsFresh
+              ? cachedDoc.items
+              : [];
+
+          return {
+            id: sum.id,
+            updatedAt: sum.updatedAt,
+            seller: sum.seller,
+            client: sum.client,
+            meta: sum.meta,
+            items: preservedItems,
+            staffId: sum.staffId,
+            staffName: sum.staffName,
+            summaryTotals: {
+              grandTotal: sum.grandTotal,
+              itemCount: sum.itemCount,
+            },
+          };
+        });
+
+        setSavedQuotations(mergedDocs);
+        saveQuotationsList(staffId, mergedDocs);
+      },
+      {
+        onMetadata: handleListenerMetadata,
+        onError: handleListenerError,
       }
-
-      const currentLiveDoc = quotationRef.current;
-      const currentLiveSafeId = toSafeFirestoreId(currentLiveDoc.id, 'qt');
-
-      const mergedDocs: QuotationDocument[] = summaries.map((sum) => {
-        const cachedDoc = prevMap.get(sum.id);
-        const sameAsLive =
-          currentLiveSafeId === sum.id && currentLiveDoc.items.length > 0;
-        const cachedIsFresh =
-          cachedDoc &&
-          cachedDoc.items.length > 0 &&
-          cachedDoc.updatedAt === sum.updatedAt;
-        const preservedItems = sameAsLive
-          ? currentLiveDoc.items
-          : cachedIsFresh
-            ? cachedDoc.items
-            : [];
-
-        return {
-          id: sum.id,
-          updatedAt: sum.updatedAt,
-          seller: sum.seller,
-          client: sum.client,
-          meta: sum.meta,
-          items: preservedItems,
-          summaryTotals: {
-            grandTotal: sum.grandTotal,
-            itemCount: sum.itemCount,
-          },
-        };
-      });
-
-      setSavedQuotations(mergedDocs);
-      saveQuotationsList(staffId, mergedDocs);
-    },
-    {
-      onMetadata: handleListenerMetadata,
-      onError: handleListenerError,
-    });
+    );
 
     return () => {
       isCancelled = true;
@@ -714,10 +737,6 @@ export default function App() {
     hasEditedCurrentDocRef.current = true;
     setQuotation((prev) => {
       const next = updater(prev);
-      if (next.meta.date !== prev.meta.date) {
-        const todayStr = formatSlashDate(new Date());
-        customDateOverrideRef.current = Boolean(next.meta.date && next.meta.date !== todayStr);
-      }
       return {
         ...next,
         updatedAt: new Date().toISOString(),
@@ -745,19 +764,12 @@ export default function App() {
     };
   }, [activeUser, workspaceUserId, quotation]);
 
-  // Automatically keep Quotation Date synced to today's date daily (respecting temporary custom calendar overrides within the same day)
+  // Automatically keep Quotation Date synced to today's local date daily (30s check + focus + visibilitychange)
   useEffect(() => {
     if (!activeUser) return;
 
     const syncToday = () => {
       const todayStr = formatSlashDate(new Date());
-      const dayChanged = lastKnownTodayRef.current !== todayStr;
-      if (dayChanged) {
-        lastKnownTodayRef.current = todayStr;
-        customDateOverrideRef.current = false;
-      }
-      if (customDateOverrideRef.current) return;
-
       setQuotation((prev) => {
         if (prev.meta.date === todayStr) return prev;
         return {
@@ -1172,15 +1184,20 @@ export default function App() {
     if (!activeUser) return;
     const todayStr = formatSlashDate(new Date());
     lastKnownTodayRef.current = todayStr;
-    customDateOverrideRef.current = false;
 
-    const blankBase = createBlankQuotation(exportedDoc.seller, nextNo);
+    const blankBase = createBlankQuotation(sellerDefaults, nextNo);
     const freshDoc: QuotationDocument = {
       ...blankBase,
+      client: {
+        name: '',
+        address: '',
+      },
+      items: [],
       meta: {
         ...blankBase.meta,
         date: todayStr,
         vatPercent: exportedDoc.meta.vatPercent,
+        quotationNo: nextNo,
       },
     };
 
@@ -1191,38 +1208,71 @@ export default function App() {
     setQuotation(freshDoc);
     saveActiveDraft(activeUser.id, freshDoc);
     goToStep(1);
-
-    if (cloudUser) {
-      void runTrackedCloudWrite(() =>
-        updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-          nextQuotationNo: nextNo,
-          activeQuotationId: '',
-        })
-      );
-    }
   };
 
   const handleDownloadPdf = async () => {
     if (!activeUser || !exportSheetRef.current || isExporting) return;
+    if (!navigator.onLine || !cloudUser) {
+      showToast('Live database connection required to claim quotation and generate PDF.', 'error');
+      return;
+    }
+
     setIsExporting(true);
     try {
-      const snapshot = quotationRef.current;
-      const currentNo = snapshot.meta.quotationNo || nextQuotationNo;
+      const currentDoc = quotationRef.current;
+      const todayStr = formatSlashDate(new Date());
+
+      setPendingCloudWrites((count) => count + 1);
+      setSyncError(null);
+      let claimOutcome: { claimedQuotationNo: string; nextQuotationNo: string };
+      try {
+        claimOutcome = await atomicClaimAndSaveQuotation({
+          quotationDoc: {
+            ...currentDoc,
+            meta: {
+              ...currentDoc.meta,
+              date: todayStr,
+            },
+          },
+          staffId: activeUser.id,
+          staffName: activeUser.name,
+        });
+        setLastSyncedAt(new Date().toISOString());
+        setServerSnapshotConfirmed(true);
+      } finally {
+        setPendingCloudWrites((count) => Math.max(0, count - 1));
+      }
+
+      const { claimedQuotationNo, nextQuotationNo: followingNo } = claimOutcome;
+
+      const claimedDoc: QuotationDocument = {
+        ...currentDoc,
+        meta: {
+          ...currentDoc.meta,
+          date: todayStr,
+          quotationNo: claimedQuotationNo,
+        },
+        staffId: activeUser.id,
+        staffName: activeUser.name,
+      };
+
+      // Update current sheet DOM so PDF export renders claimed quotation number and today's local date
+      quotationRef.current = claimedDoc;
+      setQuotation(claimedDoc);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+
       const filename = await downloadInvoicePdf(
         exportSheetRef.current,
-        snapshot.client.name,
-        currentNo
+        claimedDoc.client.name,
+        claimedQuotationNo
       );
 
-      upsertSavedQuotation(snapshot, { skipActivePointerUpdate: true });
+      resetEditorAfterPdfExport(claimedDoc, followingNo);
 
-      const nextNo = incrementQuotationNumber(currentNo);
-      resetEditorAfterPdfExport(snapshot, nextNo);
-
-      showToast(`Downloaded ${filename} · Ready for Quotation #${nextNo}`);
+      showToast(`Downloaded ${filename} · Quotation #${claimedQuotationNo} saved`);
     } catch (err) {
       console.error('PDF export failed:', err);
-      showToast('PDF download failed. Try "Print PDF" instead.', 'error');
+      showToast('PDF export failed. Please check database connection.', 'error');
     } finally {
       setIsExporting(false);
     }
@@ -1230,37 +1280,73 @@ export default function App() {
 
   const handleShareWhatsApp = async () => {
     if (!activeUser || !exportSheetRef.current || isExporting || isSharingWhatsApp) return;
+    if (!navigator.onLine || !cloudUser) {
+      showToast('Live database connection required to claim quotation and share on WhatsApp.', 'error');
+      return;
+    }
+
     setIsSharingWhatsApp(true);
     try {
-      const snapshot = quotationRef.current;
-      const currentNo = snapshot.meta.quotationNo || nextQuotationNo;
-      const summary = formatWhatsAppSummary(snapshot);
+      const currentDoc = quotationRef.current;
+      const todayStr = formatSlashDate(new Date());
 
-      const outcome = await shareQuotationOnWhatsApp(exportSheetRef.current, snapshot);
-      if (outcome.status === 'cancelled') {
-        showToast('WhatsApp share cancelled — quotation kept.', 'error');
-        return;
+      setPendingCloudWrites((count) => count + 1);
+      setSyncError(null);
+      let claimOutcome: { claimedQuotationNo: string; nextQuotationNo: string };
+      try {
+        claimOutcome = await atomicClaimAndSaveQuotation({
+          quotationDoc: {
+            ...currentDoc,
+            meta: {
+              ...currentDoc.meta,
+              date: todayStr,
+            },
+          },
+          staffId: activeUser.id,
+          staffName: activeUser.name,
+        });
+        setLastSyncedAt(new Date().toISOString());
+        setServerSnapshotConfirmed(true);
+      } finally {
+        setPendingCloudWrites((count) => Math.max(0, count - 1));
       }
 
-      upsertSavedQuotation(snapshot, { skipActivePointerUpdate: true });
+      const { claimedQuotationNo, nextQuotationNo: followingNo } = claimOutcome;
 
-      const nextNo = incrementQuotationNumber(currentNo);
-      resetEditorAfterPdfExport(snapshot, nextNo);
+      const claimedDoc: QuotationDocument = {
+        ...currentDoc,
+        meta: {
+          ...currentDoc.meta,
+          date: todayStr,
+          quotationNo: claimedQuotationNo,
+        },
+        staffId: activeUser.id,
+        staffName: activeUser.name,
+      };
+
+      quotationRef.current = claimedDoc;
+      setQuotation(claimedDoc);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+
+      const summary = formatWhatsAppSummary(claimedDoc);
+      const outcome = await shareQuotationOnWhatsApp(exportSheetRef.current, claimedDoc);
+
+      resetEditorAfterPdfExport(claimedDoc, followingNo);
 
       if (outcome.status === 'native-shared') {
-        showToast(`Sent ${outcome.filename} to WhatsApp · Next #${nextNo}`);
+        showToast(`Sent ${outcome.filename} to WhatsApp · Quotation #${claimedQuotationNo}`);
       } else {
         setWhatsAppModal({
           isOpen: true,
           filename: outcome.filename,
-          quotationNo: currentNo,
+          quotationNo: claimedQuotationNo,
           message: summary,
         });
-        showToast(`Saved ${outcome.filename} · Ready for Quotation #${nextNo}`);
+        showToast(`Saved ${outcome.filename} · Quotation #${claimedQuotationNo}`);
       }
     } catch (err) {
       console.error('WhatsApp PDF share failed:', err);
-      showToast('Could not prepare PDF for WhatsApp. Try Download PDF instead.', 'error');
+      showToast('Could not complete WhatsApp share. Please check connection.', 'error');
     } finally {
       setIsSharingWhatsApp(false);
     }
@@ -1271,7 +1357,7 @@ export default function App() {
   };
 
   const resolveFullQuotationDoc = async (doc: QuotationDocument): Promise<QuotationDocument> => {
-    if (doc.items.length > 0 || !cloudUser || !activeUser) {
+    if (doc.items.length > 0) {
       return doc;
     }
     const safeId = toSafeFirestoreId(doc.id, 'qt');
@@ -1285,8 +1371,13 @@ export default function App() {
       subtotal: doc.summaryTotals?.grandTotal ?? 0,
       grandTotal: doc.summaryTotals?.grandTotal ?? 0,
       itemCount: doc.summaryTotals?.itemCount ?? 0,
+      staffId: doc.staffId,
+      staffName: doc.staffName,
     };
-    return fetchQuotationWithItemsFromCloud(cloudUser.uid, activeUser.id, fallbackSummary);
+    if (cloudUser) {
+      return fetchGlobalQuotationWithItems(fallbackSummary);
+    }
+    return doc;
   };
 
   const handleInspectSavedQuotation = async (
@@ -1316,36 +1407,9 @@ export default function App() {
       return next;
     });
     if (cloudUser) {
-      void runTrackedCloudWrite(() =>
-        deleteQuotationWithItemsFromCloud(cloudUser.uid, activeUser.id, id)
-      );
+      void runTrackedCloudWrite(() => deleteGlobalQuotation(id));
     }
     showToast('Removed saved quotation');
-  };
-
-  const handleResetQuotationToZero = () => {
-    if (!activeUser) return;
-    const resetNo = '0';
-    const todayStr = formatSlashDate(new Date());
-    lastKnownTodayRef.current = todayStr;
-    customDateOverrideRef.current = false;
-    const resetDoc = createBlankQuotation(sellerDefaults, resetNo);
-    hasEditedCurrentDocRef.current = false;
-    setNextQuotationNo(resetNo);
-    saveNextQuotationNumber(activeUser.id, resetNo);
-    quotationRef.current = resetDoc;
-    setQuotation(resetDoc);
-    saveActiveDraft(activeUser.id, resetDoc);
-    if (cloudUser) {
-      void runTrackedCloudWrite(() =>
-        updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-          nextQuotationNo: resetNo,
-          activeQuotationId: '',
-        })
-      );
-    }
-    goToStep(1);
-    showToast('Quotation reset — starting from #0');
   };
 
   const handleSaveClientPreset = (client: ClientDetails) => {
@@ -1944,7 +2008,6 @@ export default function App() {
               savedClients={savedClients}
               onSaveClientPreset={handleSaveClientPreset}
               onOpenDrawer={openDrawer}
-              onResetQuotationToZero={handleResetQuotationToZero}
               onAutoSaveCompanyDefaults={handleAutoSaveCompanyDefaults}
               onSaveCompanyDefaults={handleSaveCompanyDefaults}
               onResetCompanyDefaults={handleResetCompanyDefaults}

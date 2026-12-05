@@ -24,6 +24,7 @@ export const DEFAULT_SELLER_PROFILE: SellerProfile = {
   thankYouSubtext: 'We appreciate your trust and look forward to serving you again.',
   navyColor: '#0A1238',
   orangeColor: '#FF5E00',
+  trn: '104818123200003',
 };
 
 export const DEFAULT_CLIENTS: SavedClientPreset[] = [
@@ -32,6 +33,7 @@ export const DEFAULT_CLIENTS: SavedClientPreset[] = [
     client: {
       name: 'AL BARAHA BUILDING CONTRACTING LLC',
       address: 'AJMAN, UAE',
+      trn: '',
     },
   },
 ];
@@ -125,6 +127,7 @@ export function createBlankQuotation(
     client: {
       name: '',
       address: '',
+      trn: '',
     },
     meta: {
       quotationNo: nextQuotationNo,
@@ -252,6 +255,7 @@ function normalizeQuotation(raw: unknown): QuotationDocument | null {
     client: {
       name: typeof candidate.client?.name === 'string' ? candidate.client.name : '',
       address: typeof candidate.client?.address === 'string' ? candidate.client.address : '',
+      trn: typeof candidate.client?.trn === 'string' ? candidate.client.trn : '',
     },
     meta: {
       quotationNo: String(candidate.meta.quotationNo),

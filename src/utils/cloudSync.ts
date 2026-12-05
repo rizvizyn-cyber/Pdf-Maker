@@ -8,6 +8,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -58,6 +59,8 @@ export interface CloudQuotationSummary {
   subtotal: number;
   grandTotal: number;
   itemCount: number;
+  staffName?: string;
+  staffId?: string;
 }
 
 export interface CloudSyncListenerCallbacks {
@@ -749,3 +752,280 @@ export async function migrateSingleLocalAccountToCloudIfEmpty(
     updatedAtIso: new Date().toISOString(),
   };
 }
+
+export function subscribeGlobalQuotationCounter(
+  onData: (currentNumber: number) => void,
+  callbacks?: CloudSyncListenerCallbacks
+): Unsubscribe {
+  const path = 'settings/quotationCounter';
+  const ref = doc(db, 'settings', 'quotationCounter');
+
+  return onSnapshot(
+    ref,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      callbacks?.onMetadata?.({
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
+
+      if (!snapshot.exists()) {
+        onData(1);
+        void setDoc(
+          ref,
+          {
+            currentNumber: 1,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {
+          // Ignore init race condition if another client initializes
+        });
+      } else {
+        const rawNum = Number(snapshot.data()?.currentNumber);
+        const parsed = Number.isFinite(rawNum) && rawNum >= 1 ? Math.floor(rawNum) : 1;
+        onData(parsed);
+      }
+    },
+    (error) => {
+      callbacks?.onError?.(error);
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export function subscribeGlobalQuotations(
+  localLogo: string | null,
+  onData: (summaries: CloudQuotationSummary[]) => void,
+  callbacks?: CloudSyncListenerCallbacks
+): Unsubscribe {
+  const path = 'quotations';
+  const q = query(collection(db, 'quotations'), limit(120));
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      callbacks?.onMetadata?.({
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
+      const summaries: CloudQuotationSummary[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          updatedAt: timestampToIso(data.updatedAt),
+          seller: fromCloudSeller(data.seller, localLogo),
+          client: {
+            name: String(data.clientName || ''),
+            address: String(data.clientAddress || ''),
+          },
+          meta: {
+            quotationNo: String(data.quotationNo || data.id || d.id),
+            date: String(data.date || formatSlashDate(new Date())),
+            discount: safeNonNeg(data.discount, 0),
+            deliveryCharges: safeNonNeg(data.deliveryCharges, 0),
+            vatPercent: safeNonNeg(data.vatPercent, 5),
+          },
+          subtotal: safeNonNeg(data.subtotal, 0),
+          grandTotal: safeNonNeg(data.grandTotal, 0),
+          itemCount: Math.max(0, Math.round(Number(data.itemCount || 0))),
+          staffName: typeof data.staffName === 'string' ? data.staffName : undefined,
+          staffId: typeof data.staffId === 'string' ? data.staffId : undefined,
+        };
+      });
+
+      summaries.sort((a, b) => {
+        const numA = parseInt(a.meta.quotationNo, 10);
+        const numB = parseInt(b.meta.quotationNo, 10);
+        if (Number.isFinite(numA) && Number.isFinite(numB)) {
+          return numB - numA;
+        }
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+
+      onData(summaries);
+    },
+    (error) => {
+      callbacks?.onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function fetchGlobalQuotationWithItems(
+  summary: CloudQuotationSummary
+): Promise<QuotationDocument> {
+  const quotationId = toSafeFirestoreId(summary.id, 'qt');
+  const itemsPath = `quotations/${quotationId}/items`;
+
+  try {
+    const q = query(
+      collection(db, 'quotations', quotationId, 'items'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const itemEntries = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        sortOrder: Number(data.sortOrder ?? 0),
+        item: {
+          id: String(data.id || d.id),
+          description: String(data.description || ''),
+          specification: String(data.specification || ''),
+          unit: String(data.unit || 'PCS'),
+          quantity: safeNonNeg(data.quantity, 0),
+          rate: safeNonNeg(data.rate, 0),
+        } satisfies QuotationLineItem,
+      };
+    });
+    itemEntries.sort((a, b) => a.sortOrder - b.sortOrder);
+
+    const items: QuotationLineItem[] =
+      itemEntries.length > 0
+        ? itemEntries.map((entry) => entry.item)
+        : [
+            {
+              id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              description: '',
+              specification: '',
+              unit: 'PCS',
+              quantity: 0,
+              rate: 0,
+            },
+          ];
+
+    return {
+      id: quotationId,
+      updatedAt: summary.updatedAt,
+      seller: summary.seller,
+      client: summary.client,
+      meta: summary.meta,
+      items,
+      staffName: summary.staffName,
+      staffId: summary.staffId,
+      summaryTotals: {
+        grandTotal: summary.grandTotal,
+        itemCount: summary.itemCount,
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, itemsPath);
+  }
+}
+
+export async function atomicClaimAndSaveQuotation(params: {
+  quotationDoc: QuotationDocument;
+  staffId: string;
+  staffName: string;
+}): Promise<{ claimedQuotationNo: string; nextQuotationNo: string }> {
+  const counterRef = doc(db, 'settings', 'quotationCounter');
+  const boundedItems = params.quotationDoc.items.slice(0, 100);
+  const { totals } = calculateQuotation(
+    boundedItems,
+    params.quotationDoc.meta.discount,
+    params.quotationDoc.meta.vatPercent,
+    params.quotationDoc.meta.deliveryCharges
+  );
+
+  return runTransaction(db, async (transaction) => {
+    // a) Read latest currentNumber from settings/quotationCounter
+    const counterSnap = await transaction.get(counterRef);
+    let targetNum = 1;
+    if (counterSnap.exists()) {
+      const val = Number(counterSnap.data()?.currentNumber);
+      targetNum = Number.isFinite(val) && val >= 1 ? Math.floor(val) : 1;
+    }
+
+    // b) Check if targetNum document already exists in quotations
+    let finalNum = targetNum;
+    let targetQuotationRef = doc(db, 'quotations', String(finalNum));
+    let existingSnap = await transaction.get(targetQuotationRef);
+
+    while (existingSnap.exists()) {
+      finalNum += 1;
+      targetQuotationRef = doc(db, 'quotations', String(finalNum));
+      existingSnap = await transaction.get(targetQuotationRef);
+    }
+
+    const claimedQuotationNo = String(finalNum);
+    const nextQuotationNo = String(finalNum + 1);
+
+    // c) Save quotation to root quotations/{finalNum}
+    const quotationPayload = {
+      id: claimedQuotationNo,
+      quotationNo: claimedQuotationNo,
+      date: clampStr(params.quotationDoc.meta.date, 32),
+      clientName: clampStr(params.quotationDoc.client.name, 180),
+      clientAddress: clampStr(params.quotationDoc.client.address, 400),
+      discount: safeNonNeg(params.quotationDoc.meta.discount, 0),
+      deliveryCharges: safeNonNeg(params.quotationDoc.meta.deliveryCharges, 0),
+      vatPercent: Math.min(100, safeNonNeg(params.quotationDoc.meta.vatPercent, 5)),
+      subtotal: safeNonNeg(totals.subtotal, 0),
+      grandTotal: safeNonNeg(totals.grandTotal, 0),
+      itemCount: boundedItems.length,
+      staffId: clampStr(params.staffId, 128),
+      staffName: clampStr(params.staffName, 120),
+      seller: toCloudSeller(params.quotationDoc.seller),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    transaction.set(targetQuotationRef, quotationPayload);
+
+    // Save line items in subcollection quotations/{finalNum}/items/{itemId}
+    boundedItems.forEach((item, index) => {
+      const itemId = toSafeFirestoreId(item.id, `item_${index}`);
+      const itemRef = doc(db, 'quotations', claimedQuotationNo, 'items', itemId);
+      transaction.set(itemRef, {
+        id: itemId,
+        quotationId: claimedQuotationNo,
+        sortOrder: index,
+        description: clampStr(item.description, 400),
+        specification: clampStr(item.specification, 300),
+        unit: clampStr(item.unit || 'PCS', 24, 'PCS'),
+        quantity: safeNonNeg(item.quantity, 0),
+        rate: safeNonNeg(item.rate, 0),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    // d) Increment settings/quotationCounter.currentNumber by +1
+    transaction.set(
+      counterRef,
+      {
+        currentNumber: finalNum + 1,
+        updatedAt: serverTimestamp(),
+        updatedByStaffId: clampStr(params.staffId, 128),
+        updatedByStaffName: clampStr(params.staffName, 120),
+      },
+      { merge: true }
+    );
+
+    return {
+      claimedQuotationNo,
+      nextQuotationNo,
+    };
+  });
+}
+
+export async function deleteGlobalQuotation(quotationId: string): Promise<void> {
+  const safeId = toSafeFirestoreId(quotationId, 'qt');
+  const path = `quotations/${safeId}`;
+  try {
+    const itemsSnap = await getDocs(
+      query(collection(db, 'quotations', safeId, 'items'), limit(100))
+    );
+    const batch = writeBatch(db);
+    for (const itemDoc of itemsSnap.docs) {
+      batch.delete(itemDoc.ref);
+    }
+    batch.delete(doc(db, 'quotations', safeId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

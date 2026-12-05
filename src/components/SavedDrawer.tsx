@@ -458,6 +458,12 @@ export function SavedDrawer({
                               {inspectedDoc.seller.phone}
                             </div>
                           )}
+                          {inspectedDoc.staffName && (
+                            <div className="text-slate-600 dark:text-slate-300 text-[11px] font-medium flex items-center gap-1 pt-0.5">
+                              <UserCheck className="w-3 h-3 text-[#FF5E00]" />
+                              <span>Created by {inspectedDoc.staffName}</span>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -639,6 +645,17 @@ export function SavedDrawer({
                                   <span className="text-slate-500 dark:text-slate-400 shrink-0 font-mono-tabular">
                                     {doc.meta.date}
                                   </span>
+                                  {doc.staffName && (
+                                    <>
+                                      <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                                        ·
+                                      </span>
+                                      <span className="text-slate-600 dark:text-slate-300 font-medium shrink-0 flex items-center gap-1 text-[11px]">
+                                        <UserCheck className="w-3 h-3 text-[#FF5E00]" />
+                                        {doc.staffName}
+                                      </span>
+                                    </>
+                                  )}
                                   {pendingSet.has(toSafeFirestoreId(doc.id, 'qt')) ? (
                                     <span
                                       title="Waiting to sync to database"

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -8,10 +8,10 @@ import {
   Copy,
   Download,
   FolderOpen,
+  Lock,
   MessageCircle,
   Plus,
   Printer,
-  RotateCcw,
   Trash2,
   Upload,
   UserCheck,
@@ -26,12 +26,9 @@ import {
   SavedClientPreset,
   SellerProfile,
 } from '../types/invoice';
-import {
-  calculateQuotation,
-  incrementQuotationNumber,
-} from '../utils/invoiceStorage';
+import { calculateQuotation } from '../utils/invoiceStorage';
 import { formatAmountInWordsAed, formatCurrency } from '../utils/numberToWords';
-import { DatePickerDropdown, DropdownOption, DropdownSelect } from './DropdownControls';
+import { DropdownOption, DropdownSelect } from './DropdownControls';
 import { DrawerSection } from './SavedDrawer';
 
 export type WizardStep = 1 | 2 | 3 | 4;
@@ -45,7 +42,6 @@ interface InvoiceEditorProps {
   savedClients: SavedClientPreset[];
   onSaveClientPreset: (client: ClientDetails) => void;
   onOpenDrawer: (section: DrawerSection) => void;
-  onResetQuotationToZero: () => void;
   onAutoSaveCompanyDefaults: (seller: SellerProfile) => void;
   onSaveCompanyDefaults: (seller: SellerProfile) => void;
   onResetCompanyDefaults: () => void;
@@ -112,7 +108,6 @@ export function InvoiceEditor({
   savedClients,
   onSaveClientPreset,
   onOpenDrawer,
-  onResetQuotationToZero,
   onAutoSaveCompanyDefaults,
   onSaveCompanyDefaults,
   onResetCompanyDefaults,
@@ -125,7 +120,6 @@ export function InvoiceEditor({
   onOpenAccountModal,
 }: InvoiceEditorProps) {
   const descriptionInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   const { lines, totals } = useMemo(
     () =>
@@ -316,16 +310,6 @@ export function InvoiceEditor({
               <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="truncate">{activeUserName}</span>
             </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.96 }}
-              type="button"
-              onClick={() => setResetConfirmOpen(true)}
-              title="Quotation Reset (Start From 0)"
-              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#FF5E00] dark:hover:text-[#FF5E00] hover:bg-[#FF5E00]/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset (From 0)
-            </motion.button>
           </div>
 
           <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono-tabular text-slate-500 dark:text-slate-400 min-w-0">
@@ -406,7 +390,7 @@ export function InvoiceEditor({
                   Step 1 · Quotation Details &amp; Pricing
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Daily date and post-export quotation numbers update automatically in the background.
+                  Quotation number and date are automatically assigned, synchronized across all devices, and locked.
                 </p>
               </div>
 
@@ -416,42 +400,48 @@ export function InvoiceEditor({
                   <label className={labelClass} htmlFor="qt-no">
                     Quotation No.
                   </label>
-                  <div className="flex gap-1.5 min-w-0">
+                  <div className="relative flex items-center min-w-0">
                     <input
                       id="qt-no"
                       type="text"
-                      value={invoice.meta.quotationNo}
-                      onChange={(e) => updateMeta('quotationNo', e.target.value)}
-                      placeholder="25"
-                      className={`${inputClass} font-mono-tabular flex-1`}
+                      readOnly
+                      tabIndex={-1}
+                      value={invoice.meta.quotationNo ? `#${invoice.meta.quotationNo}` : '#1'}
+                      aria-readonly="true"
+                      aria-label="Locked Quotation Number"
+                      className={`${inputClass} font-mono-tabular bg-slate-100/80 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 border-slate-300/80 dark:border-slate-700/80 cursor-default pointer-events-none select-none pl-3.5 pr-8`}
                     />
-                    <motion.button
-                      whileTap={{ scale: 0.94 }}
-                      type="button"
-                      title="Increment quotation number"
-                      onClick={() =>
-                        updateMeta(
-                          'quotationNo',
-                          incrementQuotationNumber(invoice.meta.quotationNo)
-                        )
-                      }
-                      className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0A1238]/40 dark:hover:border-[#FF5E00]/50 hover:bg-slate-100 dark:hover:bg-slate-700 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                    <div
+                      title="Automatically managed & locked to guarantee sequential unique numbers"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-slate-400 dark:text-slate-500 pointer-events-auto"
                     >
-                      +1
-                    </motion.button>
+                      <Lock className="w-3.5 h-3.5" />
+                    </div>
                   </div>
                 </div>
 
                 <div className="min-w-0">
-                  <label className={labelClass} htmlFor="qt-date-picker">
+                  <label className={labelClass} htmlFor="qt-date-locked">
                     Date
                   </label>
-                  <DatePickerDropdown
-                    id="qt-date-picker"
-                    value={invoice.meta.date}
-                    onChange={(val) => updateMeta('date', val)}
-                    placeholder="DD/MM/YYYY"
-                  />
+                  <div className="relative flex items-center min-w-0">
+                    <input
+                      id="qt-date-locked"
+                      type="text"
+                      readOnly
+                      tabIndex={-1}
+                      value={invoice.meta.date}
+                      aria-readonly="true"
+                      aria-label="Locked Current Date"
+                      className={`${inputClass} font-mono-tabular bg-slate-100/80 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 border-slate-300/80 dark:border-slate-700/80 cursor-default pointer-events-none select-none pl-3.5 pr-8`}
+                    />
+                    <div
+                      title="Automatically set to today's local date and locked"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-slate-400 dark:text-slate-500 pointer-events-auto"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
                 </div>
 
                 <div className="min-w-0">
@@ -614,6 +604,20 @@ export function InvoiceEditor({
                     onChange={(e) => updateClient('address', e.target.value)}
                     placeholder="-"
                     className={`${inputClass} py-2`}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className={labelClass} htmlFor="client-trn">
+                    Client Tax Registration Number (TRN)
+                  </label>
+                  <input
+                    id="client-trn"
+                    type="text"
+                    value={invoice.client.trn || ''}
+                    onChange={(e) => updateClient('trn', e.target.value)}
+                    placeholder="e.g. 100xxxxxxxxx0003"
+                    className={`${inputClass} font-mono-tabular`}
                   />
                 </div>
               </div>
@@ -1172,6 +1176,16 @@ export function InvoiceEditor({
                 </div>
 
                 <div className="min-w-0">
+                  <label className={labelClass}>Company Tax Registration Number (TRN)</label>
+                  <input
+                    type="text"
+                    value={invoice.seller.trn || '104818123200003'}
+                    onChange={(e) => updateSeller('trn', e.target.value)}
+                    className={`${inputClass} font-mono-tabular`}
+                  />
+                </div>
+
+                <div className="min-w-0">
                   <label className={labelClass}>English Address (Line 1)</label>
                   <input
                     type="text"
@@ -1343,78 +1357,6 @@ export function InvoiceEditor({
           </motion.button>
         )}
       </div>
-
-      {/* Quotation Reset (Start From 0) Confirmation Modal */}
-      <AnimatePresence>
-        {resetConfirmOpen && (
-          <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              onClick={() => setResetConfirmOpen(false)}
-              className="fixed inset-0 bg-[#0A1238]/45 dark:bg-slate-950/75 backdrop-blur-[3px]"
-              aria-hidden="true"
-            />
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="reset-zero-title"
-              initial={{ opacity: 0, scale: 0.94, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 6 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-              className="relative z-10 w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
-            >
-              <div className="h-1 bg-gradient-to-r from-[#0A1238] via-[#FF5E00] to-[#0A1238]" />
-              <div className="p-5 space-y-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-[#FF5E00]/15 text-[#FF5E00] flex items-center justify-center shrink-0">
-                    <RotateCcw className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3
-                      id="reset-zero-title"
-                      className="text-sm font-bold text-slate-900 dark:text-slate-100 font-display"
-                    >
-                      Quotation Reset (Start From 0)
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                      All client details and line items will be cleared, and the Quotation No. will reset to{' '}
-                      <span className="font-bold text-slate-800 dark:text-slate-200 font-mono-tabular">
-                        #0
-                      </span>
-                      . Saved History will not be deleted.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setResetConfirmOpen(false)}
-                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    type="button"
-                    onClick={() => {
-                      setResetConfirmOpen(false);
-                      onResetQuotationToZero();
-                    }}
-                    className="rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-4 py-2 text-xs font-semibold text-white transition-colors shadow-xs cursor-pointer"
-                  >
-                    Reset &amp; Start From 0
-                  </motion.button>
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

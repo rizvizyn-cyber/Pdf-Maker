@@ -40,19 +40,34 @@ export async function hashPin(pin: string, salt = 'zahrat-pin-v1'): Promise<stri
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
 
+export function isUserAdmin(user: UserAccount | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'admin' || user.isAdmin === true) return true;
+  return normalizeAccountName(user.name) === 'zynrizvi7';
+}
+
 export function loadAccounts(): UserAccount[] {
   try {
     const raw = localStorage.getItem(ACCOUNTS_REGISTRY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (u): u is UserAccount =>
-        Boolean(u) &&
-        typeof u.id === 'string' &&
-        typeof u.name === 'string' &&
-        typeof u.pinHash === 'string'
-    );
+    return parsed
+      .filter(
+        (u): u is UserAccount =>
+          Boolean(u) &&
+          typeof u.id === 'string' &&
+          typeof u.name === 'string' &&
+          typeof u.pinHash === 'string'
+      )
+      .map((acc) => {
+        const adminFlag = normalizeAccountName(acc.name) === 'zynrizvi7' || acc.role === 'admin' || acc.isAdmin === true;
+        return {
+          ...acc,
+          role: adminFlag ? 'admin' : (acc.role || 'staff'),
+          isAdmin: adminFlag,
+        };
+      });
   } catch {
     return [];
   }
@@ -192,12 +207,15 @@ export async function createAccount(params: {
   const id = `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const pinHash = await hashPin(cleanPin, id);
 
+  const adminFlag = targetNormalized === 'zynrizvi7';
   const newUser: UserAccount = {
     id,
     name: cleanName,
     pinHash,
     startingQuotationNo: cleanStartNo,
     createdAt: new Date().toISOString(),
+    role: adminFlag ? 'admin' : 'staff',
+    isAdmin: adminFlag,
   };
 
   saveAccounts([...existing, newUser]);

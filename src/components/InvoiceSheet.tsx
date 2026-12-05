@@ -150,6 +150,42 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
               </div>
             )}
 
+            {/* Company TRN */}
+            {(seller.trn || '104818123200003').trim() && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                <div
+                  style={{
+                    height: '20px',
+                    padding: '0 6px',
+                    borderRadius: '5px',
+                    backgroundColor: navy,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    color: '#ffffff',
+                    fontSize: '10px',
+                    fontWeight: 800,
+                    letterSpacing: '0.05em',
+                  }}
+                >
+                  TRN
+                </div>
+                <span
+                  style={{
+                    fontSize: '13.5px',
+                    fontWeight: 700,
+                    color: '#0f172a',
+                    fontVariantNumeric: 'tabular-nums',
+                    letterSpacing: '0.04em',
+                    ...wrapTextStyle,
+                  }}
+                >
+                  {(seller.trn || '104818123200003').trim()}
+                </span>
+              </div>
+            )}
+
             {/* English Address */}
             {(seller.addressLine1.trim() || seller.addressLine2.trim()) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -358,6 +394,26 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                   {client.name.trim() ? client.name : '-'}
                 </span>
               </div>
+
+              {client.trn && client.trn.trim() ? (
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px', minWidth: 0 }}>
+                  <span style={{ width: '72px', flexShrink: 0, fontWeight: 700, fontSize: '13.5px', color: navy }}>
+                    TRN:
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      color: '#0f172a',
+                      fontVariantNumeric: 'tabular-nums',
+                      letterSpacing: '0.04em',
+                      ...wrapTextStyle,
+                    }}
+                  >
+                    {client.trn.trim()}
+                  </span>
+                </div>
+              ) : null}
 
               <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px', minWidth: 0 }}>
                 <span style={{ width: '72px', flexShrink: 0, fontWeight: 700, fontSize: '13.5px', color: navy }}>

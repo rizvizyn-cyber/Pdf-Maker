@@ -314,9 +314,186 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "QuotationCounter": {
+      "title": "QuotationCounter",
+      "description": "Global live quotation counter document starting at 1.",
+      "type": "object",
+      "properties": {
+        "currentNumber": {
+          "type": "number",
+          "minimum": 1
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedByStaffName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedByStaffId": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["currentNumber", "updatedAt"]
+    },
+    "GlobalQuotation": {
+      "title": "GlobalQuotation",
+      "description": "Team-wide quotation stored under root quotations/{quotationNumber} with document ID equal to the integer number.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "quotationNo": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "clientAddress": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "discount": {
+          "type": "number"
+        },
+        "deliveryCharges": {
+          "type": "number"
+        },
+        "vatPercent": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "grandTotal": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "staffId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "staffName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "seller": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "quotationNo",
+        "date",
+        "clientName",
+        "clientAddress",
+        "discount",
+        "deliveryCharges",
+        "vatPercent",
+        "subtotal",
+        "grandTotal",
+        "itemCount",
+        "staffId",
+        "staffName",
+        "seller",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GlobalQuotationItem": {
+      "title": "GlobalQuotationItem",
+      "description": "Item subcollection under root quotations/{quotationNumber}/items/{itemId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "quotationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "specification": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "rate": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "quotationId",
+        "sortOrder",
+        "description",
+        "specification",
+        "unit",
+        "quantity",
+        "rate",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/QuotationCounter" },
+      "description": "Global settings including quotationCounter."
+    },
+    "/quotations/{quotationId}": {
+      "schema": { "$ref": "#/entities/GlobalQuotation" },
+      "description": "Global unique quotation documents keyed by quotation number."
+    },
+    "/quotations/{quotationId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/GlobalQuotationItem" },
+      "description": "Line items subcollection for global quotations."
+    },
     "/workspaces/{ownerUid}": {
       "schema": { "$ref": "#/entities/Workspace" },
       "description": "User-owned cloud workspace root document."

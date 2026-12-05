@@ -14,11 +14,13 @@ export interface SellerProfile {
   thankYouSubtext: string;
   navyColor: string;
   orangeColor: string;
+  trn?: string;
 }
 
 export interface ClientDetails {
   name: string;
   address: string;
+  trn?: string;
 }
 
 export interface QuotationMeta {
@@ -45,6 +47,8 @@ export interface QuotationDocument {
   client: ClientDetails;
   meta: QuotationMeta;
   items: QuotationLineItem[];
+  staffName?: string;
+  staffId?: string;
   summaryTotals?: {
     grandTotal: number;
     itemCount: number;
@@ -75,6 +79,8 @@ export interface UserAccount {
   pinHash: string;
   startingQuotationNo: string;
   createdAt: string;
+  role?: 'admin' | 'staff';
+  isAdmin?: boolean;
 }
 
 export type CloudSyncState = 'synced' | 'syncing' | 'offline' | 'error' | 'local-only';
