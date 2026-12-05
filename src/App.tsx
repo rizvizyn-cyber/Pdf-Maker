@@ -12,6 +12,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Cloud,
+  CloudOff,
   Download,
   Eye,
   FileEdit,
@@ -19,8 +20,10 @@ import {
   MessageCircle,
   Moon,
   Printer,
+  RefreshCw,
   Sun,
   UserCheck,
+  WifiOff,
 } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
 import { InvoiceEditor, WizardStep } from './components/InvoiceEditor';
@@ -30,6 +33,7 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { auth } from './firebase';
 import {
   ClientDetails,
+  CloudSyncState,
   QuotationDocument,
   SavedClientPreset,
   SellerProfile,
@@ -76,17 +80,15 @@ import {
   formatSlashDate,
   incrementQuotationNumber,
   loadActiveDraft,
-  loadAutoDailyDateSetting,
-  loadAutoIncrementSetting,
   loadNextQuotationNumber,
+  loadPendingSyncIds,
   loadSavedClients,
   loadSavedQuotations,
   loadSellerProfile,
   saveActiveDraft,
-  saveAutoDailyDateSetting,
-  saveAutoIncrementSetting,
   saveClientsList,
   saveNextQuotationNumber,
+  savePendingSyncIds,
   saveQuotationsList,
   saveSellerProfile,
 } from './utils/invoiceStorage';
@@ -105,17 +107,6 @@ const THEME_STORAGE_KEY = 'zahrat_quotation_theme_v2';
 function buildSellerSyncSignature(seller: SellerProfile): string {
   const { customLogoDataUrl: _ignoredLogo, ...rest } = seller;
   return JSON.stringify(rest);
-}
-
-function buildQuotationSyncSignature(doc: QuotationDocument): string {
-  const { customLogoDataUrl: _ignoredLogo, ...sellerWithoutLogo } = doc.seller;
-  return JSON.stringify({
-    id: toSafeFirestoreId(doc.id, 'qt'),
-    seller: sellerWithoutLogo,
-    client: doc.client,
-    meta: doc.meta,
-    items: doc.items,
-  });
 }
 
 function hasMeaningfulQuotationContent(doc: QuotationDocument): boolean {
@@ -138,8 +129,8 @@ function loadLocalBundleForUser(user: UserAccount): CloudStaffBundle {
   return {
     account: user,
     nextQuotationNo: loadNextQuotationNumber(user.id, user.startingQuotationNo || '1'),
-    autoDailyDate: loadAutoDailyDateSetting(user.id),
-    autoIncrement: loadAutoIncrementSetting(user.id),
+    autoDailyDate: true,
+    autoIncrement: true,
     activeQuotationId: '',
     lastWhatsappPhone: '',
     seller: loadSellerProfile(user.id),
@@ -153,6 +144,17 @@ function isProviderUnavailableError(code: string): boolean {
     code === 'auth/admin-restricted-operation' ||
     code === 'auth/network-request-failed'
   );
+}
+
+function extractReadableSyncError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed?.error) return parsed.error;
+  } catch {
+    // Plain message
+  }
+  return raw || 'Database sync failed';
 }
 
 interface ToastState {
@@ -184,10 +186,8 @@ export default function App() {
 
   const [sellerDefaults, setSellerDefaults] = useState<SellerProfile>(DEFAULT_SELLER_PROFILE);
   const [nextQuotationNo, setNextQuotationNo] = useState<string>('1');
-  const [autoDailyDate, setAutoDailyDate] = useState<boolean>(true);
-  const [autoIncrement, setAutoIncrement] = useState<boolean>(true);
   const [quotation, setQuotation] = useState<QuotationDocument>(() =>
-    createSampleQuotation(DEFAULT_SELLER_PROFILE, '1')
+    createBlankQuotation(DEFAULT_SELLER_PROFILE, '1')
   );
   const [savedQuotations, setSavedQuotations] = useState<QuotationDocument[]>([]);
   const [savedClients, setSavedClients] = useState<SavedClientPreset[]>(DEFAULT_CLIENTS);
@@ -213,16 +213,27 @@ export default function App() {
     message: '',
   });
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [pendingCloudWrites, setPendingCloudWrites] = useState<number>(0);
+  const [pendingUploadIds, setPendingUploadIds] = useState<string[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [serverSnapshotConfirmed, setServerSnapshotConfirmed] = useState<boolean>(false);
+  const [snapshotHasPendingWrites, setSnapshotHasPendingWrites] = useState<boolean>(false);
+  const [syncPopoverOpen, setSyncPopoverOpen] = useState<boolean>(false);
 
   const previewViewportRef = useRef<HTMLDivElement | null>(null);
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
   const hasEditedCurrentDocRef = useRef<boolean>(false);
   const manualAuthInProgressRef = useRef<boolean>(false);
-  const lastSyncedQuotationSigRef = useRef<string>('');
   const lastSyncedSellerSigRef = useRef<string>('');
   const sellerSyncTimerRef = useRef<number | null>(null);
   const phoneSyncTimerRef = useRef<number | null>(null);
   const initialRemoteDraftCheckedStaffRef = useRef<string | null>(null);
+  const pendingUploadIdsRef = useRef<string[]>(pendingUploadIds);
+  pendingUploadIdsRef.current = pendingUploadIds;
 
   const cloudUserRef = useRef<User | null>(cloudUser);
   cloudUserRef.current = cloudUser;
@@ -239,11 +250,14 @@ export default function App() {
   const savedQuotationsRef = useRef<QuotationDocument[]>(savedQuotations);
   savedQuotationsRef.current = savedQuotations;
 
+  const savedClientsRef = useRef<SavedClientPreset[]>(savedClients);
+  savedClientsRef.current = savedClients;
+
   const cloudStaffBundlesRef = useRef<CloudStaffBundle[]>(cloudStaffBundles);
   cloudStaffBundlesRef.current = cloudStaffBundles;
 
-  const autoDailyDateRef = useRef<boolean>(autoDailyDate);
-  autoDailyDateRef.current = autoDailyDate;
+  const lastKnownTodayRef = useRef<string>(formatSlashDate(new Date()));
+  const customDateOverrideRef = useRef<boolean>(false);
 
   const cloudQuotationSummariesRef = useRef<CloudQuotationSummary[]>([]);
 
@@ -272,6 +286,149 @@ export default function App() {
     }
   }, [theme]);
 
+  const handleListenerMetadata = (meta: { fromCache: boolean; hasPendingWrites: boolean }) => {
+    setSnapshotHasPendingWrites(meta.hasPendingWrites);
+    if (!meta.fromCache && !meta.hasPendingWrites) {
+      setServerSnapshotConfirmed(true);
+      setLastSyncedAt((prev) => prev || new Date().toISOString());
+      setSyncError(null);
+    }
+  };
+
+  const handleListenerError = (error: unknown) => {
+    setSyncError(extractReadableSyncError(error));
+  };
+
+  const runTrackedCloudWrite = async (
+    task: () => Promise<void>,
+    options?: { toastOnError?: boolean }
+  ): Promise<boolean> => {
+    setPendingCloudWrites((count) => count + 1);
+    setSyncError(null);
+    try {
+      await task();
+      setLastSyncedAt(new Date().toISOString());
+      setServerSnapshotConfirmed(true);
+      setSyncError(null);
+      return true;
+    } catch (err) {
+      setSyncError(extractReadableSyncError(err));
+      if (options?.toastOnError) {
+        showToast('Saved locally — database sync failed. Tap Sync to retry.', 'error');
+      }
+      return false;
+    } finally {
+      setPendingCloudWrites((count) => Math.max(0, count - 1));
+    }
+  };
+
+  const addPendingUploadId = (staffId: string, safeQuotationId: string) => {
+    const next = Array.from(new Set([...pendingUploadIdsRef.current, safeQuotationId]));
+    pendingUploadIdsRef.current = next;
+    setPendingUploadIds(next);
+    savePendingSyncIds(staffId, next);
+  };
+
+  const removePendingUploadId = (staffId: string, safeQuotationId: string) => {
+    const next = pendingUploadIdsRef.current.filter((id) => id !== safeQuotationId);
+    pendingUploadIdsRef.current = next;
+    setPendingUploadIds(next);
+    savePendingSyncIds(staffId, next);
+  };
+
+  const syncQuotationRecordToCloud = async (
+    ownerUid: string,
+    staffId: string,
+    docToSync: QuotationDocument,
+    options?: { toastOnError?: boolean }
+  ): Promise<boolean> => {
+    const safeId = toSafeFirestoreId(docToSync.id, 'qt');
+    addPendingUploadId(staffId, safeId);
+    const ok = await runTrackedCloudWrite(
+      () => saveQuotationWithItemsToCloud(ownerUid, staffId, docToSync),
+      options
+    );
+    if (ok && activeUserRef.current?.id === staffId) {
+      removePendingUploadId(staffId, safeId);
+    }
+    return ok;
+  };
+
+  const retryPendingCloudSync = async (showFeedback = false) => {
+    const fbUser = cloudUserRef.current;
+    const staff = activeUserRef.current;
+    if (!fbUser || !staff) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (showFeedback) {
+        showToast('You are offline. Sync will run when connected.', 'error');
+      }
+      return;
+    }
+
+    const okWorkspace = await runTrackedCloudWrite(() => ensureWorkspaceDoc(fbUser));
+    if (!okWorkspace) {
+      if (showFeedback) {
+        showToast('Could not reach database. Please check connection.', 'error');
+      }
+      return;
+    }
+
+    const pendingIds = [...pendingUploadIdsRef.current];
+    if (pendingIds.length > 0) {
+      const savedMap = new Map(
+        savedQuotationsRef.current.map((q) => [toSafeFirestoreId(q.id, 'qt'), q])
+      );
+      for (const safeId of pendingIds) {
+        const docToUpload = savedMap.get(safeId);
+        if (!docToUpload) {
+          removePendingUploadId(staff.id, safeId);
+          continue;
+        }
+        await syncQuotationRecordToCloud(fbUser.uid, staff.id, docToUpload);
+      }
+    }
+
+    if (showFeedback) {
+      if (pendingUploadIdsRef.current.length === 0) {
+        showToast('All data is synced with database');
+      } else {
+        showToast('Some items are still waiting to sync.', 'error');
+      }
+    }
+  };
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      void retryPendingCloudSync(false);
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cloudUser || !activeUser || workspaceUserId !== activeUser.id) return;
+    if (pendingUploadIdsRef.current.length > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+      void retryPendingCloudSync(false);
+    }
+  }, [cloudUser, activeUser, workspaceUserId]);
+
+  useEffect(() => {
+    if (!syncPopoverOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSyncPopoverOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [syncPopoverOpen]);
+
   const hydrateStaffWorkspace = (
     bundle: CloudStaffBundle,
     options?: {
@@ -291,34 +448,36 @@ export default function App() {
     const localSavedQuotations = loadSavedQuotations(user.id);
     const localSavedClients = loadSavedClients(user.id);
 
+    const todayStr = formatSlashDate(new Date());
     let initialDoc: QuotationDocument;
     if (options?.initialQuotation) {
       initialDoc = options.initialQuotation;
     } else if (localDraft) {
-      initialDoc = bundle.autoDailyDate
-        ? {
-            ...localDraft,
-            seller: {
-              ...mergedSeller,
-              ...localDraft.seller,
-              customLogoDataUrl: localLogo,
-            },
-            meta: {
-              ...localDraft.meta,
-              date: formatSlashDate(new Date()),
-            },
-          }
-        : localDraft;
+      initialDoc = {
+        ...localDraft,
+        seller: {
+          ...mergedSeller,
+          ...localDraft.seller,
+          customLogoDataUrl: localLogo,
+        },
+        meta: {
+          ...localDraft.meta,
+          date: todayStr,
+        },
+      };
+    } else if (!options?.isNewAccount && bundle.activeQuotationId === '') {
+      initialDoc = createBlankQuotation(mergedSeller, bundle.nextQuotationNo);
     } else {
       initialDoc = createSampleQuotation(mergedSeller, bundle.nextQuotationNo);
     }
 
     hasEditedCurrentDocRef.current = false;
+    lastKnownTodayRef.current = todayStr;
+    customDateOverrideRef.current = Boolean(
+      options?.initialQuotation?.meta.date && options.initialQuotation.meta.date !== todayStr
+    );
     initialRemoteDraftCheckedStaffRef.current = null;
     lastSyncedSellerSigRef.current = buildSellerSyncSignature(mergedSeller);
-    lastSyncedQuotationSigRef.current = options?.initialQuotation
-      ? buildQuotationSyncSignature(options.initialQuotation)
-      : '';
 
     upsertLocalAccount(user);
     setLocalAccounts(loadAccounts());
@@ -326,21 +485,24 @@ export default function App() {
 
     saveSellerProfile(user.id, mergedSeller);
     saveNextQuotationNumber(user.id, bundle.nextQuotationNo);
-    saveAutoDailyDateSetting(user.id, bundle.autoDailyDate);
-    saveAutoIncrementSetting(user.id, bundle.autoIncrement);
 
     setActiveUser(user);
     setWorkspaceUserId(user.id);
     setSellerDefaults(mergedSeller);
     setNextQuotationNo(bundle.nextQuotationNo);
-    setAutoDailyDate(bundle.autoDailyDate);
-    setAutoIncrement(bundle.autoIncrement);
     setSavedQuotations(localSavedQuotations);
     setSavedClients(localSavedClients);
+    const loadedPending = loadPendingSyncIds(user.id);
+    pendingUploadIdsRef.current = loadedPending;
+    setPendingUploadIds(loadedPending);
+    setSyncError(null);
+    setServerSnapshotConfirmed(false);
+    setSnapshotHasPendingWrites(false);
     setQuotation(initialDoc);
     setStep(1);
     setDrawerOpen(false);
     setAccountModalOpen(false);
+    setSyncPopoverOpen(false);
 
     if (!options?.silent) {
       showToast(
@@ -390,6 +552,10 @@ export default function App() {
             if (!isMounted) return;
             setCloudStaffBundles(bundles);
             setIsBootstrappingCloud(false);
+          },
+          {
+            onMetadata: handleListenerMetadata,
+            onError: handleListenerError,
           }
         );
         return;
@@ -423,10 +589,25 @@ export default function App() {
 
               setNextQuotationNo(matched.nextQuotationNo);
               saveNextQuotationNumber(matched.account.id, matched.nextQuotationNo);
-              setAutoDailyDate(matched.autoDailyDate);
-              saveAutoDailyDateSetting(matched.account.id, matched.autoDailyDate);
-              setAutoIncrement(matched.autoIncrement);
-              saveAutoIncrementSetting(matched.account.id, matched.autoIncrement);
+
+              if (
+                matched.activeQuotationId === '' &&
+                !hasEditedCurrentDocRef.current &&
+                !hasMeaningfulQuotationContent(quotationRef.current) &&
+                quotationRef.current.meta.quotationNo !== matched.nextQuotationNo
+              ) {
+                setQuotation((prev) => {
+                  const updated = {
+                    ...prev,
+                    meta: {
+                      ...prev.meta,
+                      quotationNo: matched.nextQuotationNo,
+                    },
+                  };
+                  quotationRef.current = updated;
+                  return updated;
+                });
+              }
 
               const remoteSellerSig = buildSellerSyncSignature(matched.seller);
               if (remoteSellerSig !== lastSyncedSellerSigRef.current) {
@@ -440,10 +621,15 @@ export default function App() {
                 saveSellerProfile(matched.account.id, mergedSeller);
               }
             }
+          },
+          {
+            onMetadata: handleListenerMetadata,
+            onError: handleListenerError,
           }
         );
-      } catch {
+      } catch (err) {
         if (!isMounted) return;
+        setSyncError(extractReadableSyncError(err));
         setIsBootstrappingCloud(false);
         const localActive = getActiveUser();
         if (localActive && !activeUserRef.current) {
@@ -469,14 +655,26 @@ export default function App() {
     const staffId = activeUser.id;
     let isCancelled = false;
 
-    const unsubClients = subscribeStaffClients(ownerUid, staffId, (clients) => {
-      if (isCancelled) return;
-      setSavedClients(clients);
-      saveClientsList(staffId, clients);
-    });
+    const unsubClients = subscribeStaffClients(
+      ownerUid,
+      staffId,
+      (clients) => {
+        if (isCancelled) return;
+        setSavedClients(clients);
+        saveClientsList(staffId, clients);
+      },
+      {
+        onMetadata: handleListenerMetadata,
+        onError: handleListenerError,
+      }
+    );
 
     const localLogo = loadSellerProfile(staffId).customLogoDataUrl ?? null;
-    const unsubQuotations = subscribeStaffQuotations(ownerUid, staffId, localLogo, async (summaries) => {
+    const unsubQuotations = subscribeStaffQuotations(
+      ownerUid,
+      staffId,
+      localLogo,
+      async (summaries) => {
       if (isCancelled) return;
       cloudQuotationSummariesRef.current = summaries;
 
@@ -524,14 +722,17 @@ export default function App() {
         initialRemoteDraftCheckedStaffRef.current = staffId;
         if (summaries.length > 0 && !hasEditedCurrentDocRef.current) {
           const bundle = cloudStaffBundlesRef.current.find((b) => b.account.id === staffId);
-          const targetSummary =
-            (bundle?.activeQuotationId
-              ? summaries.find((s) => s.id === bundle.activeQuotationId)
-              : undefined) || summaries[0];
+          const hasExplicitBlankState = bundle !== undefined && bundle.activeQuotationId === '';
+          const targetSummary = hasExplicitBlankState
+            ? undefined
+            : (bundle?.activeQuotationId
+                ? summaries.find((s) => s.id === bundle.activeQuotationId)
+                : undefined) || summaries[0];
 
           const localDraft = loadActiveDraft(staffId);
           const localDraftEmpty = !localDraft || !hasMeaningfulQuotationContent(localDraft);
           const remoteNewerThanLocal =
+            targetSummary &&
             localDraft &&
             new Date(targetSummary.updatedAt).getTime() >
               new Date(localDraft.updatedAt).getTime() + 1500;
@@ -552,18 +753,17 @@ export default function App() {
                 return;
               }
 
-              const shouldAutoDate = bundle ? bundle.autoDailyDate : autoDailyDateRef.current;
-              const finalDoc: QuotationDocument = shouldAutoDate
-                ? {
-                    ...fullDoc,
-                    meta: {
-                      ...fullDoc.meta,
-                      date: formatSlashDate(new Date()),
-                    },
-                  }
-                : fullDoc;
+              const todayStr = formatSlashDate(new Date());
+              lastKnownTodayRef.current = todayStr;
+              customDateOverrideRef.current = false;
+              const finalDoc: QuotationDocument = {
+                ...fullDoc,
+                meta: {
+                  ...fullDoc.meta,
+                  date: todayStr,
+                },
+              };
 
-              lastSyncedQuotationSigRef.current = buildQuotationSyncSignature(finalDoc);
               quotationRef.current = finalDoc;
               setQuotation(finalDoc);
               saveActiveDraft(staffId, finalDoc);
@@ -573,6 +773,10 @@ export default function App() {
           }
         }
       }
+    },
+    {
+      onMetadata: handleListenerMetadata,
+      onError: handleListenerError,
     });
 
     return () => {
@@ -586,10 +790,17 @@ export default function App() {
     updater: (prev: QuotationDocument) => QuotationDocument
   ) => {
     hasEditedCurrentDocRef.current = true;
-    setQuotation((prev) => ({
-      ...updater(prev),
-      updatedAt: new Date().toISOString(),
-    }));
+    setQuotation((prev) => {
+      const next = updater(prev);
+      if (next.meta.date !== prev.meta.date) {
+        const todayStr = formatSlashDate(new Date());
+        customDateOverrideRef.current = Boolean(next.meta.date && next.meta.date !== todayStr);
+      }
+      return {
+        ...next,
+        updatedAt: new Date().toISOString(),
+      };
+    });
   };
 
   // Persist active draft to localStorage immediately on change
@@ -612,77 +823,19 @@ export default function App() {
     };
   }, [activeUser, workspaceUserId, quotation]);
 
-  // Debounced auto-save to Local History + Cloud Firestore (when cloud session active)
+  // Automatically keep Quotation Date synced to today's date daily (respecting temporary custom calendar overrides within the same day)
   useEffect(() => {
-    if (!activeUser || workspaceUserId !== activeUser.id) return;
-    const isAlreadySaved = savedQuotationsRef.current.some(
-      (item) => toSafeFirestoreId(item.id, 'qt') === toSafeFirestoreId(quotation.id, 'qt')
-    );
-    if (!hasEditedCurrentDocRef.current && !isAlreadySaved) return;
-    if (!isAlreadySaved && !hasMeaningfulQuotationContent(quotation)) return;
-
-    const currentSig = buildQuotationSyncSignature(quotation);
-    if (currentSig === lastSyncedQuotationSigRef.current) return;
-
-    const ownerUid = cloudUser?.uid ?? null;
-    const staffId = activeUser.id;
-    const docSnapshot = quotation;
-
-    const timer = window.setTimeout(() => {
-      const { totals } = calculateQuotation(
-        docSnapshot.items,
-        docSnapshot.meta.discount,
-        docSnapshot.meta.vatPercent,
-        docSnapshot.meta.deliveryCharges
-      );
-      const stampedDoc: QuotationDocument = {
-        ...docSnapshot,
-        summaryTotals: {
-          grandTotal: totals.grandTotal,
-          itemCount: docSnapshot.items.length,
-        },
-      };
-
-      setSavedQuotations((prev) => {
-        const targetId = toSafeFirestoreId(stampedDoc.id, 'qt');
-        const existingIdx = prev.findIndex(
-          (item) => toSafeFirestoreId(item.id, 'qt') === targetId
-        );
-        const next =
-          existingIdx >= 0
-            ? prev.map((item, idx) => (idx === existingIdx ? stampedDoc : item))
-            : [stampedDoc, ...prev];
-        saveQuotationsList(staffId, next);
-        return next;
-      });
-
-      lastSyncedQuotationSigRef.current = currentSig;
-      if (ownerUid) {
-        void saveQuotationWithItemsToCloud(ownerUid, staffId, stampedDoc).catch(() => {
-          lastSyncedQuotationSigRef.current = '';
-        });
-
-        const safeQtId = toSafeFirestoreId(stampedDoc.id, 'qt');
-        const bundle = cloudStaffBundlesRef.current.find((b) => b.account.id === staffId);
-        if (!bundle || bundle.activeQuotationId !== safeQtId) {
-          void updateStaffProfileSettingsInCloud(ownerUid, staffId, {
-            activeQuotationId: safeQtId,
-          }).catch(() => {
-            // Non-blocking pointer sync
-          });
-        }
-      }
-    }, 1100);
-
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, activeUser, workspaceUserId, quotation]);
-
-  // Keep Quotation Date synced to today's date when Auto Daily Date is enabled
-  useEffect(() => {
-    if (!activeUser || !autoDailyDate) return;
+    if (!activeUser) return;
 
     const syncToday = () => {
       const todayStr = formatSlashDate(new Date());
+      const dayChanged = lastKnownTodayRef.current !== todayStr;
+      if (dayChanged) {
+        lastKnownTodayRef.current = todayStr;
+        customDateOverrideRef.current = false;
+      }
+      if (customDateOverrideRef.current) return;
+
       setQuotation((prev) => {
         if (prev.meta.date === todayStr) return prev;
         return {
@@ -708,7 +861,7 @@ export default function App() {
       window.removeEventListener('focus', syncToday);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [activeUser, autoDailyDate]);
+  }, [activeUser]);
 
   // Compute responsive Fit-to-width scale for the 794px A4 sheet cleanly across desktop & mobile
   useEffect(() => {
@@ -735,7 +888,6 @@ export default function App() {
   }, [activeUser, mobilePane, step]);
 
   const flushPendingWorkspaceSync = () => {
-    const user = cloudUserRef.current;
     const staff = activeUserRef.current;
     const currentQuotation = quotationRef.current;
     if (!staff || workspaceUserIdRef.current !== staff.id) return;
@@ -749,25 +901,6 @@ export default function App() {
     if (phoneSyncTimerRef.current !== null) {
       window.clearTimeout(phoneSyncTimerRef.current);
       phoneSyncTimerRef.current = null;
-    }
-
-    const isAlreadySaved = savedQuotationsRef.current.some(
-      (item) => toSafeFirestoreId(item.id, 'qt') === toSafeFirestoreId(currentQuotation.id, 'qt')
-    );
-    if (!hasEditedCurrentDocRef.current && !isAlreadySaved) return;
-    if (!isAlreadySaved && !hasMeaningfulQuotationContent(currentQuotation)) return;
-
-    const sig = buildQuotationSyncSignature(currentQuotation);
-    if (user && sig !== lastSyncedQuotationSigRef.current) {
-      lastSyncedQuotationSigRef.current = sig;
-      void saveQuotationWithItemsToCloud(user.uid, staff.id, currentQuotation).catch(() => {
-        // Ignore flush background failure
-      });
-      void updateStaffProfileSettingsInCloud(user.uid, staff.id, {
-        activeQuotationId: toSafeFirestoreId(currentQuotation.id, 'qt'),
-      }).catch(() => {
-        // Ignore flush background failure
-      });
     }
   };
 
@@ -804,40 +937,38 @@ export default function App() {
       }
     }
 
-    const sampleDoc =
+    const initialBlank =
       initialQuotation ||
-      createSampleQuotation(DEFAULT_SELLER_PROFILE, account.startingQuotationNo || '1');
-    const safeSampleId = toSafeFirestoreId(sampleDoc.id, 'qt');
+      createBlankQuotation(DEFAULT_SELLER_PROFILE, account.startingQuotationNo || '1');
 
     await createStaffProfileInCloud(fbUser.uid, account, {
       nextQuotationNo: account.startingQuotationNo || '1',
       autoDailyDate: true,
       autoIncrement: true,
-      activeQuotationId: safeSampleId,
+      activeQuotationId: '',
       seller: DEFAULT_SELLER_PROFILE,
     });
     await Promise.all(
       DEFAULT_CLIENTS.map((preset) => saveClientToCloud(fbUser.uid, account.id, preset))
     );
-    await saveQuotationWithItemsToCloud(fbUser.uid, account.id, sampleDoc);
 
     saveClientsList(account.id, DEFAULT_CLIENTS);
-    saveQuotationsList(account.id, [sampleDoc]);
-    saveActiveDraft(account.id, sampleDoc);
+    saveQuotationsList(account.id, []);
+    saveActiveDraft(account.id, initialBlank);
 
     const createdBundle: CloudStaffBundle = {
       account,
       nextQuotationNo: account.startingQuotationNo || '1',
       autoDailyDate: true,
       autoIncrement: true,
-      activeQuotationId: safeSampleId,
+      activeQuotationId: '',
       lastWhatsappPhone: '',
       seller: DEFAULT_SELLER_PROFILE,
       updatedAtIso: new Date().toISOString(),
     };
     setCloudStaffBundles([createdBundle]);
     hydrateStaffWorkspace(createdBundle, {
-      initialQuotation: sampleDoc,
+      initialQuotation: initialBlank,
       isNewAccount,
     });
   };
@@ -876,12 +1007,12 @@ export default function App() {
           createdAt: new Date().toISOString(),
         };
 
-        const sampleDoc = createSampleQuotation(
+        const initialDoc = createBlankQuotation(
           params.importExistingData ? loadSellerProfile(staffId) : DEFAULT_SELLER_PROFILE,
           params.startingQuotationNo
         );
 
-        await bootstrapCloudAccountWorkspace(cred.user, newAccount, true, sampleDoc);
+        await bootstrapCloudAccountWorkspace(cred.user, newAccount, true, initialDoc);
         return { ok: true };
       } catch (err) {
         const code = (err as { code?: string })?.code || '';
@@ -1063,42 +1194,6 @@ export default function App() {
     setDrawerOpen(true);
   };
 
-  const handleToggleAutoDailyDate = (enabled: boolean) => {
-    if (!activeUser) return;
-    setAutoDailyDate(enabled);
-    saveAutoDailyDateSetting(activeUser.id, enabled);
-    if (enabled) {
-      const todayStr = formatSlashDate(new Date());
-      setQuotation((prev) => ({
-        ...prev,
-        meta: {
-          ...prev.meta,
-          date: todayStr,
-        },
-      }));
-    }
-    if (cloudUser) {
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-        autoDailyDate: enabled,
-      }).catch(() => {
-        // Non-blocking
-      });
-    }
-  };
-
-  const handleToggleAutoIncrement = (enabled: boolean) => {
-    if (!activeUser) return;
-    setAutoIncrement(enabled);
-    saveAutoIncrementSetting(activeUser.id, enabled);
-    if (cloudUser) {
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-        autoIncrement: enabled,
-      }).catch(() => {
-        // Non-blocking
-      });
-    }
-  };
-
   const upsertSavedQuotation = (
     docToSave: QuotationDocument,
     options?: { skipActivePointerUpdate?: boolean }
@@ -1132,17 +1227,16 @@ export default function App() {
       return next;
     });
 
-    lastSyncedQuotationSigRef.current = buildQuotationSyncSignature(stampedDoc);
     if (cloudUser) {
-      void saveQuotationWithItemsToCloud(cloudUser.uid, activeUser.id, stampedDoc).catch(() => {
-        lastSyncedQuotationSigRef.current = '';
+      void syncQuotationRecordToCloud(cloudUser.uid, activeUser.id, stampedDoc, {
+        toastOnError: true,
       });
       if (!options?.skipActivePointerUpdate) {
-        void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-          activeQuotationId: targetSafeId,
-        }).catch(() => {
-          // Non-blocking pointer update
-        });
+        void runTrackedCloudWrite(() =>
+          updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+            activeQuotationId: targetSafeId,
+          })
+        );
       }
     }
 
@@ -1151,39 +1245,39 @@ export default function App() {
 
   const resetEditorAfterPdfExport = (
     exportedDoc: QuotationDocument,
-    nextNo: string,
-    shouldSaveNextNo: boolean
+    nextNo: string
   ) => {
     if (!activeUser) return;
+    const todayStr = formatSlashDate(new Date());
+    lastKnownTodayRef.current = todayStr;
+    customDateOverrideRef.current = false;
+
     const blankBase = createBlankQuotation(exportedDoc.seller, nextNo);
     const freshDoc: QuotationDocument = {
       ...blankBase,
       meta: {
         ...blankBase.meta,
-        date: autoDailyDate ? formatSlashDate(new Date()) : exportedDoc.meta.date,
+        date: todayStr,
         vatPercent: exportedDoc.meta.vatPercent,
       },
     };
 
     initialRemoteDraftCheckedStaffRef.current = activeUser.id;
     hasEditedCurrentDocRef.current = false;
-    lastSyncedQuotationSigRef.current = '';
     quotationRef.current = freshDoc;
-    if (shouldSaveNextNo) {
-      setNextQuotationNo(nextNo);
-      saveNextQuotationNumber(activeUser.id, nextNo);
-    }
+    setNextQuotationNo(nextNo);
+    saveNextQuotationNumber(activeUser.id, nextNo);
     setQuotation(freshDoc);
     saveActiveDraft(activeUser.id, freshDoc);
     goToStep(1);
 
     if (cloudUser) {
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-        ...(shouldSaveNextNo ? { nextQuotationNo: nextNo } : {}),
-        activeQuotationId: toSafeFirestoreId(freshDoc.id, 'qt'),
-      }).catch(() => {
-        // Non-blocking
-      });
+      void runTrackedCloudWrite(() =>
+        updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+          nextQuotationNo: nextNo,
+          activeQuotationId: '',
+        })
+      );
     }
   };
 
@@ -1201,14 +1295,10 @@ export default function App() {
 
       upsertSavedQuotation(snapshot, { skipActivePointerUpdate: true });
 
-      const nextNo = autoIncrement ? incrementQuotationNumber(currentNo) : currentNo;
-      resetEditorAfterPdfExport(snapshot, nextNo, autoIncrement);
+      const nextNo = incrementQuotationNumber(currentNo);
+      resetEditorAfterPdfExport(snapshot, nextNo);
 
-      showToast(
-        autoIncrement
-          ? `Downloaded ${filename} · Cleared for Quotation #${nextNo}`
-          : `Downloaded ${filename} · Cleared for next quotation`
-      );
+      showToast(`Downloaded ${filename} · Ready for Quotation #${nextNo}`);
     } catch (err) {
       console.error('PDF export failed:', err);
       showToast('PDF download failed. Try "Print PDF" instead.', 'error');
@@ -1233,12 +1323,11 @@ export default function App() {
 
       upsertSavedQuotation(snapshot, { skipActivePointerUpdate: true });
 
-      const nextNo = autoIncrement ? incrementQuotationNumber(currentNo) : currentNo;
-      resetEditorAfterPdfExport(snapshot, nextNo, autoIncrement);
-      const nextNoNotice = autoIncrement ? ` · Next #${nextNo}` : '';
+      const nextNo = incrementQuotationNumber(currentNo);
+      resetEditorAfterPdfExport(snapshot, nextNo);
 
       if (outcome.status === 'native-shared') {
-        showToast(`Sent ${outcome.filename} to WhatsApp${nextNoNotice}`);
+        showToast(`Sent ${outcome.filename} to WhatsApp · Next #${nextNo}`);
       } else {
         setWhatsAppModal({
           isOpen: true,
@@ -1246,7 +1335,7 @@ export default function App() {
           quotationNo: currentNo,
           message: summary,
         });
-        showToast(`Saved ${outcome.filename} — cleared for next quotation${nextNoNotice}`);
+        showToast(`Saved ${outcome.filename} · Ready for Quotation #${nextNo}`);
       }
     } catch (err) {
       console.error('WhatsApp PDF share failed:', err);
@@ -1258,11 +1347,6 @@ export default function App() {
 
   const handlePrintPdf = () => {
     window.print();
-  };
-
-  const handleSaveCurrentQuotation = () => {
-    upsertSavedQuotation(quotation);
-    showToast(`Saved Quotation #${quotation.meta.quotationNo || 'Draft'}`);
   };
 
   const resolveFullQuotationDoc = async (doc: QuotationDocument): Promise<QuotationDocument> => {
@@ -1289,25 +1373,19 @@ export default function App() {
     try {
       const fullDoc = await resolveFullQuotationDoc(doc);
       const todayStr = formatSlashDate(new Date());
-      let nextAutoDate = autoDailyDate;
-      if (fullDoc.meta.date && fullDoc.meta.date !== todayStr && autoDailyDate) {
-        nextAutoDate = false;
-        setAutoDailyDate(false);
-        saveAutoDailyDateSetting(activeUser.id, false);
-      }
+      lastKnownTodayRef.current = todayStr;
+      customDateOverrideRef.current = Boolean(fullDoc.meta.date && fullDoc.meta.date !== todayStr);
       initialRemoteDraftCheckedStaffRef.current = activeUser.id;
       hasEditedCurrentDocRef.current = false;
-      lastSyncedQuotationSigRef.current = buildQuotationSyncSignature(fullDoc);
       quotationRef.current = fullDoc;
       setQuotation(fullDoc);
       goToStep(1);
       if (cloudUser) {
-        void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-          activeQuotationId: toSafeFirestoreId(fullDoc.id, 'qt'),
-          ...(nextAutoDate !== autoDailyDate ? { autoDailyDate: nextAutoDate } : {}),
-        }).catch(() => {
-          // Non-blocking
-        });
+        void runTrackedCloudWrite(() =>
+          updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+            activeQuotationId: toSafeFirestoreId(fullDoc.id, 'qt'),
+          })
+        );
       }
       showToast(`Loaded Quotation #${fullDoc.meta.quotationNo}`);
     } catch {
@@ -1321,6 +1399,8 @@ export default function App() {
       const fullDoc = await resolveFullQuotationDoc(doc);
       const bumpedNo = incrementQuotationNumber(fullDoc.meta.quotationNo);
       const todayStr = formatSlashDate(new Date());
+      lastKnownTodayRef.current = todayStr;
+      customDateOverrideRef.current = false;
       const duplicated: QuotationDocument = {
         ...fullDoc,
         id: `qt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1337,24 +1417,19 @@ export default function App() {
       };
       initialRemoteDraftCheckedStaffRef.current = activeUser.id;
       hasEditedCurrentDocRef.current = true;
-      lastSyncedQuotationSigRef.current = '';
       setNextQuotationNo(bumpedNo);
       saveNextQuotationNumber(activeUser.id, bumpedNo);
-      setAutoDailyDate(true);
-      saveAutoDailyDateSetting(activeUser.id, true);
       quotationRef.current = duplicated;
       setQuotation(duplicated);
-      upsertSavedQuotation(duplicated);
       if (cloudUser) {
-        void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-          nextQuotationNo: bumpedNo,
-          autoDailyDate: true,
-        }).catch(() => {
-          // Non-blocking
-        });
+        void runTrackedCloudWrite(() =>
+          updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+            nextQuotationNo: bumpedNo,
+          })
+        );
       }
       goToStep(1);
-      showToast(`Created Quotation #${bumpedNo}`);
+      showToast(`Prepared Quotation #${bumpedNo} — saves when exported`);
     } catch {
       showToast('Could not duplicate quotation.', 'error');
     }
@@ -1363,76 +1438,36 @@ export default function App() {
   const handleDeleteSavedQuotation = (id: string) => {
     if (!activeUser) return;
     const safeId = toSafeFirestoreId(id, 'qt');
+    removePendingUploadId(activeUser.id, safeId);
     setSavedQuotations((prev) => {
       const next = prev.filter((item) => toSafeFirestoreId(item.id, 'qt') !== safeId);
       saveQuotationsList(activeUser.id, next);
       return next;
     });
     if (cloudUser) {
-      void deleteQuotationWithItemsFromCloud(cloudUser.uid, activeUser.id, id).catch(() => {
-        // Non-blocking
-      });
+      void runTrackedCloudWrite(() =>
+        deleteQuotationWithItemsFromCloud(cloudUser.uid, activeUser.id, id)
+      );
     }
     showToast('Removed saved quotation');
-  };
-
-  const handleCreateNewQuotation = () => {
-    if (!activeUser) return;
-    if (hasMeaningfulQuotationContent(quotation)) {
-      upsertSavedQuotation(quotation, { skipActivePointerUpdate: true });
-    }
-
-    const baseNo =
-      quotation.meta.quotationNo.trim() ||
-      nextQuotationNo ||
-      activeUser.startingQuotationNo ||
-      '1';
-    const nextNo = incrementQuotationNumber(baseNo);
-    const blankDoc = createBlankQuotation(sellerDefaults, nextNo);
-
-    initialRemoteDraftCheckedStaffRef.current = activeUser.id;
-    hasEditedCurrentDocRef.current = false;
-    lastSyncedQuotationSigRef.current = '';
-    setNextQuotationNo(nextNo);
-    saveNextQuotationNumber(activeUser.id, nextNo);
-    setAutoDailyDate(true);
-    saveAutoDailyDateSetting(activeUser.id, true);
-    quotationRef.current = blankDoc;
-    setQuotation(blankDoc);
-    saveActiveDraft(activeUser.id, blankDoc);
-
-    if (cloudUser) {
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-        nextQuotationNo: nextNo,
-        autoDailyDate: true,
-        activeQuotationId: toSafeFirestoreId(blankDoc.id, 'qt'),
-      }).catch(() => {
-        // Non-blocking
-      });
-    }
-
-    goToStep(1);
-    showToast(`Started Quotation #${nextNo}`);
   };
 
   const handleLoadSampleQuotation = () => {
     if (!activeUser) return;
     const sampleNo = activeUser.startingQuotationNo || '1';
     const sampleDoc = createSampleQuotation(sellerDefaults, sampleNo);
+    lastKnownTodayRef.current = formatSlashDate(new Date());
+    customDateOverrideRef.current = false;
     initialRemoteDraftCheckedStaffRef.current = activeUser.id;
     hasEditedCurrentDocRef.current = false;
-    lastSyncedQuotationSigRef.current = '';
-    setAutoDailyDate(true);
-    saveAutoDailyDateSetting(activeUser.id, true);
     quotationRef.current = sampleDoc;
     setQuotation(sampleDoc);
     if (cloudUser) {
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-        autoDailyDate: true,
-        activeQuotationId: toSafeFirestoreId(sampleDoc.id, 'qt'),
-      }).catch(() => {
-        // Non-blocking
-      });
+      void runTrackedCloudWrite(() =>
+        updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+          activeQuotationId: toSafeFirestoreId(sampleDoc.id, 'qt'),
+        })
+      );
     }
     goToStep(1);
     showToast(`Loaded sample Quotation #${sampleNo}`);
@@ -1440,27 +1475,25 @@ export default function App() {
 
   const handleSaveClientPreset = (client: ClientDetails) => {
     if (!activeUser || !client.name.trim()) return;
-    let savedEntry: SavedClientPreset | null = null;
-    setSavedClients((prev) => {
-      const existingIdx = prev.findIndex(
-        (c) => c.client.name.trim().toLowerCase() === client.name.trim().toLowerCase()
-      );
-      const entry: SavedClientPreset = {
-        id: existingIdx >= 0 ? prev[existingIdx].id : `client-${Date.now()}`,
-        client: { ...client },
-      };
-      savedEntry = entry;
-      const next =
-        existingIdx >= 0
-          ? prev.map((c, idx) => (idx === existingIdx ? entry : c))
-          : [entry, ...prev];
-      saveClientsList(activeUser.id, next);
-      return next;
-    });
-    if (cloudUser && savedEntry) {
-      void saveClientToCloud(cloudUser.uid, activeUser.id, savedEntry).catch(() => {
-        // Non-blocking
-      });
+    const currentList = savedClientsRef.current;
+    const existingIdx = currentList.findIndex(
+      (c) => c.client.name.trim().toLowerCase() === client.name.trim().toLowerCase()
+    );
+    const savedEntry: SavedClientPreset = {
+      id: existingIdx >= 0 ? currentList[existingIdx].id : `client-${Date.now()}`,
+      client: { ...client },
+    };
+    const nextList =
+      existingIdx >= 0
+        ? currentList.map((c, idx) => (idx === existingIdx ? savedEntry : c))
+        : [savedEntry, ...currentList];
+
+    savedClientsRef.current = nextList;
+    setSavedClients(nextList);
+    saveClientsList(activeUser.id, nextList);
+
+    if (cloudUser) {
+      void runTrackedCloudWrite(() => saveClientToCloud(cloudUser.uid, activeUser.id, savedEntry));
     }
     showToast(`Saved client "${client.name}"`);
   };
@@ -1484,9 +1517,7 @@ export default function App() {
       return next;
     });
     if (cloudUser) {
-      void deleteClientFromCloud(cloudUser.uid, activeUser.id, id).catch(() => {
-        // Non-blocking
-      });
+      void runTrackedCloudWrite(() => deleteClientFromCloud(cloudUser.uid, activeUser.id, id));
     }
     showToast('Removed saved client');
   };
@@ -1508,8 +1539,10 @@ export default function App() {
     sellerSyncTimerRef.current = window.setTimeout(() => {
       sellerSyncTimerRef.current = null;
       lastSyncedSellerSigRef.current = sig;
-      void updateStaffProfileSettingsInCloud(ownerUid, staffId, { seller }).catch(() => {
-        lastSyncedSellerSigRef.current = '';
+      void runTrackedCloudWrite(() =>
+        updateStaffProfileSettingsInCloud(ownerUid, staffId, { seller })
+      ).then((ok) => {
+        if (!ok) lastSyncedSellerSigRef.current = '';
       });
     }, 1200);
   };
@@ -1526,11 +1559,11 @@ export default function App() {
     if (cloudUser) {
       const sig = buildSellerSyncSignature(seller);
       lastSyncedSellerSigRef.current = sig;
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, { seller }).catch(
-        () => {
-          lastSyncedSellerSigRef.current = '';
-        }
-      );
+      void runTrackedCloudWrite(() =>
+        updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, { seller })
+      ).then((ok) => {
+        if (!ok) lastSyncedSellerSigRef.current = '';
+      });
     }
     showToast('Saved company branding defaults');
   };
@@ -1551,10 +1584,12 @@ export default function App() {
     }));
     if (cloudUser) {
       lastSyncedSellerSigRef.current = buildSellerSyncSignature(DEFAULT_SELLER_PROFILE);
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-        seller: DEFAULT_SELLER_PROFILE,
-      }).catch(() => {
-        lastSyncedSellerSigRef.current = '';
+      void runTrackedCloudWrite(() =>
+        updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+          seller: DEFAULT_SELLER_PROFILE,
+        })
+      ).then((ok) => {
+        if (!ok) lastSyncedSellerSigRef.current = '';
       });
     }
     showToast('Restored default Zahrat Al Nouf profile');
@@ -1569,13 +1604,25 @@ export default function App() {
     const staffId = activeUser.id;
     phoneSyncTimerRef.current = window.setTimeout(() => {
       phoneSyncTimerRef.current = null;
-      void updateStaffProfileSettingsInCloud(ownerUid, staffId, {
-        lastWhatsappPhone: phone.slice(0, 32),
-      }).catch(() => {
-        // Non-blocking
-      });
+      void runTrackedCloudWrite(() =>
+        updateStaffProfileSettingsInCloud(ownerUid, staffId, {
+          lastWhatsappPhone: phone.slice(0, 32),
+        })
+      );
     }, 800);
   };
+
+  const syncStatus: CloudSyncState = !cloudUser
+    ? 'local-only'
+    : pendingCloudWrites > 0 || snapshotHasPendingWrites
+      ? 'syncing'
+      : !isOnline
+        ? 'offline'
+        : syncError || pendingUploadIds.length > 0
+          ? 'error'
+          : serverSnapshotConfirmed || lastSyncedAt
+            ? 'synced'
+            : 'syncing';
 
   const activeBundle = activeUser
     ? cloudStaffBundles.find((b) => b.account.id === activeUser.id)
@@ -1584,19 +1631,27 @@ export default function App() {
   if (!authReady || (cloudUser && isBootstrappingCloud && !activeUser)) {
     return (
       <MotionConfig reducedMotion="user">
-        <div className="no-print min-h-screen w-full flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-6 py-5 shadow-xl flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-600/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-              <Cloud className="w-4 h-4" />
-            </div>
-            <div className="space-y-0.5">
-              <div className="text-sm font-bold font-display">Loading Workspace</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Restoring your quotations...</span>
+        <div className="no-print min-h-screen w-full flex items-center justify-center p-4 studio-desk-bg text-slate-900 dark:text-slate-100">
+          <motion.div
+            initial={{ opacity: 0, y: 10, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden min-w-[270px]"
+          >
+            <div className="h-1 bg-gradient-to-r from-[#0A1238] via-[#FF5E00] to-[#0A1238]" />
+            <div className="px-6 py-5 flex items-center gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-[#0A1238]/10 dark:bg-[#FF5E00]/15 text-[#0A1238] dark:text-[#FF5E00] flex items-center justify-center shrink-0">
+                <Cloud className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <div className="text-sm font-bold font-display">Loading Studio Workspace</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF5E00]" />
+                  <span>Restoring your quotations...</span>
+                </div>
               </div>
             </div>
-          </div>
+          </motion.div>
         </div>
       </MotionConfig>
     );
@@ -1625,7 +1680,11 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
         {/* Top Bar (Strict 3-zone contract, hidden on print) */}
-        <header className="no-print h-14 w-full max-w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 xl:px-6 flex items-center justify-between gap-2 sm:gap-4 xl:gap-6 shrink-0 overflow-hidden">
+        <header className="no-print relative h-14 w-full max-w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 xl:px-6 flex items-center justify-between gap-2 sm:gap-4 xl:gap-6 shrink-0 overflow-hidden">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#0A1238] via-[#FF5E00] to-[#0A1238]"
+          />
           {/* Zone 1: Single text element wordmark */}
           <a
             href="#top"
@@ -1633,7 +1692,7 @@ export default function App() {
               e.preventDefault();
               goToStep(1);
             }}
-            className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate min-w-0 font-display"
+            className="text-sm sm:text-base font-bold tracking-tight text-[#0A1238] dark:text-slate-100 hover:text-[#FF5E00] dark:hover:text-[#FF5E00] transition-colors truncate min-w-0 font-display"
           >
             Quotation Studio
           </a>
@@ -1645,16 +1704,16 @@ export default function App() {
               onClick={() => goToStep(1)}
               className={`relative h-full inline-flex items-center whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 step === 1 || step === 2
-                  ? 'text-slate-900 dark:text-slate-100 font-semibold'
-                  : 'hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'text-[#0A1238] dark:text-white font-semibold'
+                  : 'hover:text-[#0A1238] dark:hover:text-slate-100'
               }`}
             >
               Wizard
               {(step === 1 || step === 2) && (
                 <motion.span
                   layoutId="nav-active-underline"
-                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-600 dark:bg-blue-500"
+                  transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                  className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-t-full bg-[#FF5E00]"
                 />
               )}
             </button>
@@ -1663,16 +1722,16 @@ export default function App() {
               onClick={() => goToStep(3)}
               className={`relative h-full inline-flex items-center whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 step === 3
-                  ? 'text-slate-900 dark:text-slate-100 font-semibold'
-                  : 'hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'text-[#0A1238] dark:text-white font-semibold'
+                  : 'hover:text-[#0A1238] dark:hover:text-slate-100'
               }`}
             >
               Items ({quotation.items.length})
               {step === 3 && (
                 <motion.span
                   layoutId="nav-active-underline"
-                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-600 dark:bg-blue-500"
+                  transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                  className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-t-full bg-[#FF5E00]"
                 />
               )}
             </button>
@@ -1681,16 +1740,16 @@ export default function App() {
               onClick={() => goToStep(4)}
               className={`relative h-full inline-flex items-center whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 step === 4
-                  ? 'text-slate-900 dark:text-slate-100 font-semibold'
-                  : 'hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'text-[#0A1238] dark:text-white font-semibold'
+                  : 'hover:text-[#0A1238] dark:hover:text-slate-100'
               }`}
             >
               Company
               {step === 4 && (
                 <motion.span
                   layoutId="nav-active-underline"
-                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-600 dark:bg-blue-500"
+                  transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                  className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-t-full bg-[#FF5E00]"
                 />
               )}
             </button>
@@ -1736,8 +1795,56 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Primary CTA (+ mobile theme toggle) */}
+          {/* Zone 3: Primary CTA (+ Database Sync Indicator & mobile theme toggle) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSyncPopoverOpen((prev) => !prev)}
+              aria-expanded={syncPopoverOpen}
+              aria-label="Database sync status"
+              title="Click to check database sync details"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                syncStatus === 'synced'
+                  ? 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/80 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60'
+                  : syncStatus === 'syncing'
+                    ? 'border-blue-200 dark:border-blue-900/70 bg-blue-50/80 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-950/60'
+                    : syncStatus === 'error'
+                      ? 'border-red-200 dark:border-red-900/70 bg-red-50/80 dark:bg-red-950/35 text-red-700 dark:text-red-300 hover:bg-red-100/80 dark:hover:bg-red-950/60'
+                      : 'border-amber-200 dark:border-amber-900/70 bg-amber-50/80 dark:bg-amber-950/35 text-amber-700 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-950/60'
+              }`}
+            >
+              {syncStatus === 'synced' && (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  <Cloud className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+                  <span>Synced</span>
+                </>
+              )}
+              {syncStatus === 'syncing' && (
+                <>
+                  <RefreshCw className="w-3 h-3 shrink-0 animate-spin" />
+                  <span>Syncing</span>
+                </>
+              )}
+              {syncStatus === 'offline' && (
+                <>
+                  <WifiOff className="w-3 h-3 shrink-0" />
+                  <span>Offline</span>
+                </>
+              )}
+              {syncStatus === 'error' && (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{pendingUploadIds.length > 0 ? `Unsynced (${pendingUploadIds.length})` : 'Sync Error'}</span>
+                </>
+              )}
+              {syncStatus === 'local-only' && (
+                <>
+                  <CloudOff className="w-3 h-3 shrink-0" />
+                  <span>Local</span>
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -1769,7 +1876,7 @@ export default function App() {
               type="button"
               onClick={handleDownloadPdf}
               disabled={isExporting || isSharingWhatsApp}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white disabled:opacity-60 transition-colors shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
               <span className="sm:hidden">{isExporting ? '...' : 'PDF'}</span>
@@ -1780,32 +1887,169 @@ export default function App() {
           </div>
         </header>
 
+        {/* Database Sync Status Details Popover */}
+        <AnimatePresence>
+          {syncPopoverOpen && (
+            <>
+              <div
+                className="no-print fixed inset-0 z-40"
+                onClick={() => setSyncPopoverOpen(false)}
+                aria-hidden="true"
+              />
+              <motion.div
+                role="dialog"
+                aria-label="Database sync status details"
+                initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                className="no-print fixed top-16 right-3 sm:right-6 z-50 w-[min(320px,calc(100vw-1.5rem))] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+              >
+                <div className="h-1 bg-gradient-to-r from-[#0A1238] via-[#FF5E00] to-[#0A1238]" />
+                <div className="p-4 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      syncStatus === 'synced'
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : syncStatus === 'syncing'
+                          ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                          : syncStatus === 'error'
+                            ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                            : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {syncStatus === 'synced' && <CheckCircle2 className="w-4 h-4" />}
+                    {syncStatus === 'syncing' && <RefreshCw className="w-4 h-4 animate-spin" />}
+                    {syncStatus === 'offline' && <WifiOff className="w-4 h-4" />}
+                    {syncStatus === 'error' && <AlertCircle className="w-4 h-4" />}
+                    {syncStatus === 'local-only' && <CloudOff className="w-4 h-4" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {syncStatus === 'synced' && 'Synced with Database'}
+                      {syncStatus === 'syncing' && 'Syncing with Database...'}
+                      {syncStatus === 'offline' && 'Offline — Saved on Device'}
+                      {syncStatus === 'error' && 'Database Sync Attention Needed'}
+                      {syncStatus === 'local-only' && 'Local Storage Only'}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      {syncStatus === 'synced' &&
+                        'Saved PDFs, WhatsApp quotations, clients, and company defaults are synced across devices.'}
+                      {syncStatus === 'syncing' &&
+                        'Updating your cloud database. Please keep this tab open a moment.'}
+                      {syncStatus === 'offline' &&
+                        'Internet connection is unavailable. Exported quotations will sync automatically once back online.'}
+                      {syncStatus === 'error' &&
+                        (syncError ||
+                          `${pendingUploadIds.length} exported quotation(s) could not reach the database yet.`)}
+                      {syncStatus === 'local-only' &&
+                        'This account is stored on this device only. Create or sign in with your PIN while online to sync across devices.'}
+                    </p>
+                  </div>
+                </div>
+
+                {(lastSyncedAt || pendingUploadIds.length > 0) && (
+                  <div className="rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 px-3 py-2 text-[11px] space-y-1">
+                    {lastSyncedAt && (
+                      <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                        <span>Last Synced</span>
+                        <span className="font-mono-tabular font-semibold">
+                          {new Date(lastSyncedAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    )}
+                    {pendingUploadIds.length > 0 && (
+                      <div className="flex items-center justify-between text-amber-600 dark:text-amber-400">
+                        <span>Waiting to Sync</span>
+                        <span className="font-mono-tabular font-semibold">
+                          {pendingUploadIds.length} quotation{pendingUploadIds.length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2">
+                  {syncStatus === 'local-only' ? (
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      type="button"
+                      onClick={() => {
+                        setSyncPopoverOpen(false);
+                        setAccountModalOpen(true);
+                      }}
+                      className="rounded-lg bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                    >
+                      Manage Account
+                    </motion.button>
+                  ) : (
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      type="button"
+                      disabled={syncStatus === 'syncing'}
+                      onClick={() => void retryPendingCloudSync(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                      />
+                      {syncStatus === 'syncing' ? 'Syncing...' : 'Sync Now'}
+                    </motion.button>
+                  )}
+                </div>
+                </div>
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
+
         {/* Mobile Edit/Preview Switcher */}
-        <div className="no-print lg:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-2 flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobilePane('edit')}
-            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              mobilePane === 'edit'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            <FileEdit className="w-3.5 h-3.5" />
-            Step {step} of 4
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePane('preview')}
-            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              mobilePane === 'preview'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            Preview A4 PDF
-          </button>
+        <div className="no-print lg:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 py-2 shrink-0">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70">
+            <button
+              type="button"
+              onClick={() => setMobilePane('edit')}
+              className={`relative flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                mobilePane === 'edit'
+                  ? 'text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {mobilePane === 'edit' && (
+                <motion.span
+                  layoutId="mobile-pane-pill"
+                  transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                  className="absolute inset-0 rounded-lg bg-[#0A1238] dark:bg-[#FF5E00] shadow-sm"
+                />
+              )}
+              <FileEdit className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">Step {step} of 4</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane('preview')}
+              className={`relative flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                mobilePane === 'preview'
+                  ? 'text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {mobilePane === 'preview' && (
+                <motion.span
+                  layoutId="mobile-pane-pill"
+                  transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                  className="absolute inset-0 rounded-lg bg-[#0A1238] dark:bg-[#FF5E00] shadow-sm"
+                />
+              )}
+              <Eye className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">Preview A4 PDF</span>
+            </button>
+          </div>
         </div>
 
         {/* Main Split Workspace (Strict Viewport Containment) */}
@@ -1822,15 +2066,9 @@ export default function App() {
               onGoToStep={goToStep}
               invoice={quotation}
               onChangeInvoice={handleQuotationChange}
-              autoDailyDate={autoDailyDate}
-              onToggleAutoDailyDate={handleToggleAutoDailyDate}
-              autoIncrement={autoIncrement}
-              onToggleAutoIncrement={handleToggleAutoIncrement}
               savedClients={savedClients}
               onSaveClientPreset={handleSaveClientPreset}
               onOpenDrawer={openDrawer}
-              onSaveCurrentQuotation={handleSaveCurrentQuotation}
-              onCreateNewQuotation={handleCreateNewQuotation}
               onLoadSampleQuotation={handleLoadSampleQuotation}
               onAutoSaveCompanyDefaults={handleAutoSaveCompanyDefaults}
               onSaveCompanyDefaults={handleSaveCompanyDefaults}
@@ -1854,7 +2092,7 @@ export default function App() {
             {/* Preview Desk Controls */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 shrink-0 min-w-0">
               <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 min-w-0">
-                <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                <span className="font-semibold text-[#0A1238] dark:text-slate-100 whitespace-nowrap">
                   A4 Live Sheet
                 </span>
                 <span aria-hidden="true">·</span>
@@ -1876,13 +2114,20 @@ export default function App() {
                       key={opt.value}
                       type="button"
                       onClick={() => setZoomMode(opt.value)}
-                      className={`px-2 sm:px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      className={`relative px-2 sm:px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                         zoomMode === opt.value
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          ? 'text-white'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#0A1238] dark:hover:text-slate-200'
                       }`}
                     >
-                      {opt.label}
+                      {zoomMode === opt.value && (
+                        <motion.span
+                          layoutId="zoom-active-pill"
+                          transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                          className="absolute inset-0 rounded-md bg-[#0A1238] dark:bg-[#FF5E00] shadow-sm"
+                        />
+                      )}
+                      <span className="relative z-10">{opt.label}</span>
                     </button>
                   ))}
                 </div>
@@ -1891,7 +2136,7 @@ export default function App() {
                   whileTap={{ scale: 0.97 }}
                   type="button"
                   onClick={handlePrintPdf}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#0A1238]/40 dark:hover:border-[#FF5E00]/50 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Print
@@ -1912,7 +2157,7 @@ export default function App() {
                 }}
               >
                 <div
-                  className="shadow-[0_18px_48px_rgba(2,6,23,0.45)] dark:shadow-[0_20px_56px_rgba(0,0,0,0.75)] ring-1 ring-slate-900/10 dark:ring-white/10 origin-top-left bg-white transition-transform duration-150 ease-out"
+                  className="shadow-[0_22px_54px_rgba(10,18,56,0.28)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.8)] ring-1 ring-[#0A1238]/10 dark:ring-white/10 origin-top-left bg-white transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
                   style={{
                     width: '794px',
                     height: '1123px',
@@ -1932,7 +2177,6 @@ export default function App() {
           initialSection={drawerSection}
           onClose={() => setDrawerOpen(false)}
           savedQuotations={savedQuotations}
-          onSaveCurrentQuotation={handleSaveCurrentQuotation}
           onLoadSavedQuotation={(doc) => void handleLoadSavedQuotation(doc)}
           onDuplicateSavedQuotation={(doc) => void handleDuplicateSavedQuotation(doc)}
           onDeleteSavedQuotation={handleDeleteSavedQuotation}
@@ -1941,6 +2185,11 @@ export default function App() {
           onSaveClientPreset={handleSaveClientPreset}
           onApplyClientPreset={handleApplyClientPreset}
           onDeleteClientPreset={handleDeleteClientPreset}
+          syncStatus={syncStatus}
+          pendingSyncIds={pendingUploadIds}
+          lastSyncedAt={lastSyncedAt}
+          syncError={syncError}
+          onRetrySync={() => void retryPendingCloudSync(true)}
         />
 
         {/* Account Switcher Modal */}
@@ -1997,20 +2246,20 @@ export default function App() {
           {toast && (
             <motion.div
               role="status"
-              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              initial={{ opacity: 0, y: 16, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.97 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className={`no-print fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)] flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-medium shadow-xl border ${
+              exit={{ opacity: 0, y: 10, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+              className={`no-print fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)] flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-medium shadow-xl border ${
                 toast.type === 'error'
                   ? 'bg-red-50 dark:bg-red-950 text-red-900 dark:text-red-100 border-red-200 dark:border-red-800'
-                  : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'
+                  : 'bg-[#0A1238] dark:bg-slate-100 text-white dark:text-[#0A1238] border-[#1b2b6b] dark:border-slate-200'
               }`}
             >
               {toast.type === 'error' ? (
                 <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
               ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-[#FF5E00] shrink-0" />
               )}
               <span className="truncate">{toast.message}</span>
             </motion.div>

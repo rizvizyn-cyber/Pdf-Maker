@@ -364,3 +364,25 @@ export function saveActiveDraft(userId: string, doc: QuotationDocument): void {
   }
 }
 
+export function loadPendingSyncIds(userId: string): string[] {
+  try {
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'pending_sync_ids_v1'));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePendingSyncIds(userId: string, ids: string[]): void {
+  try {
+    localStorage.setItem(
+      getUserStorageKey(userId, 'pending_sync_ids_v1'),
+      JSON.stringify(Array.from(new Set(ids)))
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
+

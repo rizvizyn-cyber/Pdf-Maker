@@ -42,7 +42,7 @@ interface AccountModalProps {
 }
 
 const inputClass =
-  'w-full min-h-[42px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-600 dark:focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors min-w-0';
+  'w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#0A1238] dark:focus:border-[#FF5E00] focus:outline-none focus:ring-2 focus:ring-[#0A1238]/15 dark:focus:ring-[#FF5E00]/20 transition-all min-w-0';
 
 export function AccountModal({
   mode,
@@ -188,11 +188,12 @@ export function AccountModal({
   };
 
   const cardContent = (
-    <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden min-w-0">
+    <div className="w-full max-w-md rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-[0_24px_60px_-14px_rgba(10,18,56,0.24)] dark:shadow-[0_28px_70px_-14px_rgba(0,0,0,0.85)] overflow-hidden min-w-0">
+      <div className="h-1 w-full bg-gradient-to-r from-[#0A1238] via-[#FF5E00] to-[#0A1238]" />
       {/* Header */}
-      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-blue-600/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+      <div className="px-5 py-4 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#0A1238] dark:bg-[#FF5E00]/15 text-white dark:text-[#FF5E00] flex items-center justify-center shrink-0 shadow-xs">
             <KeyRound className="w-4 h-4" />
           </div>
           <div className="min-w-0">
@@ -260,22 +261,31 @@ export function AccountModal({
           </div>
         )}
 
-        {/* Segmented Tabs */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
+        {/* Segmented Tabs with Shared Spring Slider */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80">
           <button
             type="button"
             onClick={() => {
               setTab('signin');
               setError('');
             }}
-            className={`py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`relative py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               tab === 'signin'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                ? 'text-white'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            <LogIn className="w-3.5 h-3.5" />
-            Sign In{localAccounts.length > 0 ? ` (${localAccounts.length})` : ''}
+            {tab === 'signin' && (
+              <motion.span
+                layoutId={`auth-tab-pill-${mode}`}
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                className="absolute inset-0 rounded-lg bg-[#0A1238] dark:bg-[#FF5E00] shadow-xs"
+              />
+            )}
+            <LogIn className="w-3.5 h-3.5 relative z-10" />
+            <span className="relative z-10">
+              Sign In{localAccounts.length > 0 ? ` (${localAccounts.length})` : ''}
+            </span>
           </button>
           <button
             type="button"
@@ -283,14 +293,21 @@ export function AccountModal({
               setTab('create');
               setError('');
             }}
-            className={`py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`relative py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               tab === 'create'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                ? 'text-white'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            <UserPlus className="w-3.5 h-3.5" />
-            New Account
+            {tab === 'create' && (
+              <motion.span
+                layoutId={`auth-tab-pill-${mode}`}
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                className="absolute inset-0 rounded-lg bg-[#0A1238] dark:bg-[#FF5E00] shadow-xs"
+              />
+            )}
+            <UserPlus className="w-3.5 h-3.5 relative z-10" />
+            <span className="relative z-10">New Account</span>
           </button>
         </div>
 
@@ -308,18 +325,24 @@ export function AccountModal({
                 return (
                   <div
                     key={acc.id}
-                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors min-w-0 ${
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-all min-w-0 ${
                       isSelected
-                        ? 'border-blue-600 bg-blue-600/10'
+                        ? 'border-[#0A1238] dark:border-[#FF5E00] bg-[#0A1238]/[0.05] dark:bg-[#FF5E00]/10'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:border-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => handleSelectQuickAccount(acc)}
-                      className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
+                      className="flex-1 min-w-0 text-left flex items-center gap-2.5 cursor-pointer"
                     >
-                      <span className="w-6 h-6 rounded-full bg-blue-600/15 text-blue-600 dark:text-blue-400 text-[11px] font-bold flex items-center justify-center shrink-0">
+                      <span
+                        className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 transition-colors ${
+                          isSelected
+                            ? 'bg-[#0A1238] dark:bg-[#FF5E00] text-white'
+                            : 'bg-[#0A1238]/10 dark:bg-slate-800 text-[#0A1238] dark:text-slate-200'
+                        }`}
+                      >
                         {acc.name.slice(0, 1).toUpperCase()}
                       </span>
                       <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -426,14 +449,15 @@ export function AccountModal({
               </div>
             )}
 
-            <button
+            <motion.button
+              whileTap={{ scale: 0.98 }}
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[42px] rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full min-h-[42px] rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
               {submitting ? 'Opening Workspace...' : 'Open My Workspace'}
-            </button>
+            </motion.button>
           </form>
         )}
 
@@ -535,14 +559,15 @@ export function AccountModal({
               </div>
             )}
 
-            <button
+            <motion.button
+              whileTap={{ scale: 0.98 }}
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[42px] rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
               {submitting ? 'Creating Account...' : 'Create Account & Start'}
-            </button>
+            </motion.button>
           </form>
         )}
       </div>
@@ -551,8 +576,15 @@ export function AccountModal({
 
   if (mode === 'gate') {
     return (
-      <div className="no-print min-h-screen w-full flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
-        {cardContent}
+      <div className="no-print min-h-screen w-full flex items-center justify-center p-4 studio-desk-bg">
+        <motion.div
+          initial={{ opacity: 0, y: 16, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+          className="w-full max-w-md min-w-0"
+        >
+          {cardContent}
+        </motion.div>
       </div>
     );
   }
@@ -567,17 +599,17 @@ export function AccountModal({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-[#0A1238]/45 dark:bg-slate-950/75 backdrop-blur-[3px]"
             aria-hidden="true"
           />
           <motion.div
             role="dialog"
             aria-modal="true"
             aria-label="Account Switcher"
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 6 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             className="relative z-10 w-full max-w-md min-w-0"
           >
             {cardContent}

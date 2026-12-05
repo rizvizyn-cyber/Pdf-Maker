@@ -61,6 +61,11 @@ export interface CloudQuotationSummary {
   itemCount: number;
 }
 
+export interface CloudSyncListenerCallbacks {
+  onMetadata?: (meta: { fromCache: boolean; hasPendingWrites: boolean }) => void;
+  onError?: (error: unknown) => void;
+}
+
 function clampStr(value: unknown, maxLen: number, fallback = ''): string {
   const str = typeof value === 'string' ? value : fallback;
   return str.slice(0, maxLen);
@@ -148,7 +153,8 @@ export async function ensureWorkspaceDoc(user: User): Promise<void> {
 export function subscribeStaffProfiles(
   ownerUid: string,
   localLogoLookup: (staffId: string) => string | null,
-  onData: (profiles: CloudStaffBundle[]) => void
+  onData: (profiles: CloudStaffBundle[]) => void,
+  callbacks?: CloudSyncListenerCallbacks
 ): Unsubscribe {
   const path = `workspaces/${ownerUid}/staff`;
   const q = query(
@@ -159,7 +165,12 @@ export function subscribeStaffProfiles(
 
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
     (snapshot) => {
+      callbacks?.onMetadata?.({
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
       const list: CloudStaffBundle[] = snapshot.docs.map((d) => {
         const data = d.data();
         const staffId = String(data.id || d.id);
@@ -184,6 +195,7 @@ export function subscribeStaffProfiles(
       onData(list);
     },
     (error) => {
+      callbacks?.onError?.(error);
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -324,7 +336,8 @@ export async function deleteStaffProfileInCloud(ownerUid: string, staffIdRaw: st
 export function subscribeStaffClients(
   ownerUid: string,
   staffIdRaw: string,
-  onData: (clients: SavedClientPreset[]) => void
+  onData: (clients: SavedClientPreset[]) => void,
+  callbacks?: CloudSyncListenerCallbacks
 ): Unsubscribe {
   const staffId = toSafeFirestoreId(staffIdRaw, 'usr');
   const path = `workspaces/${ownerUid}/staff/${staffId}/clients`;
@@ -337,7 +350,12 @@ export function subscribeStaffClients(
 
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
     (snapshot) => {
+      callbacks?.onMetadata?.({
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
       const list: SavedClientPreset[] = snapshot.docs.map((d) => {
         const data = d.data();
         return {
@@ -351,6 +369,7 @@ export function subscribeStaffClients(
       onData(list);
     },
     (error) => {
+      callbacks?.onError?.(error);
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -413,7 +432,8 @@ export function subscribeStaffQuotations(
   ownerUid: string,
   staffIdRaw: string,
   localLogo: string | null,
-  onData: (summaries: CloudQuotationSummary[]) => void
+  onData: (summaries: CloudQuotationSummary[]) => void,
+  callbacks?: CloudSyncListenerCallbacks
 ): Unsubscribe {
   const staffId = toSafeFirestoreId(staffIdRaw, 'usr');
   const path = `workspaces/${ownerUid}/staff/${staffId}/quotations`;
@@ -426,7 +446,12 @@ export function subscribeStaffQuotations(
 
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
     (snapshot) => {
+      callbacks?.onMetadata?.({
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
       const summaries: CloudQuotationSummary[] = snapshot.docs.map((d) => {
         const data = d.data();
         return {
@@ -453,6 +478,7 @@ export function subscribeStaffQuotations(
       onData(summaries);
     },
     (error) => {
+      callbacks?.onError?.(error);
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );

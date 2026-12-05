@@ -7,13 +7,11 @@ import {
   Check,
   Copy,
   Download,
-  FilePlus2,
   FolderOpen,
   MessageCircle,
   Plus,
   Printer,
   RotateCcw,
-  Save,
   Trash2,
   Upload,
   UserCheck,
@@ -30,7 +28,6 @@ import {
 } from '../types/invoice';
 import {
   calculateQuotation,
-  formatSlashDate,
   incrementQuotationNumber,
 } from '../utils/invoiceStorage';
 import { formatAmountInWordsAed, formatCurrency } from '../utils/numberToWords';
@@ -45,15 +42,9 @@ interface InvoiceEditorProps {
   onGoToStep: (nextStep: WizardStep) => void;
   invoice: QuotationDocument;
   onChangeInvoice: (updater: (prev: QuotationDocument) => QuotationDocument) => void;
-  autoDailyDate: boolean;
-  onToggleAutoDailyDate: (enabled: boolean) => void;
-  autoIncrement: boolean;
-  onToggleAutoIncrement: (enabled: boolean) => void;
   savedClients: SavedClientPreset[];
   onSaveClientPreset: (client: ClientDetails) => void;
   onOpenDrawer: (section: DrawerSection) => void;
-  onSaveCurrentQuotation: () => void;
-  onCreateNewQuotation: () => void;
   onLoadSampleQuotation: () => void;
   onAutoSaveCompanyDefaults: (seller: SellerProfile) => void;
   onSaveCompanyDefaults: (seller: SellerProfile) => void;
@@ -101,7 +92,7 @@ const VAT_OPTIONS: DropdownOption[] = [
 ];
 
 const inputClass =
-  'w-full min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-600 dark:focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors min-w-0';
+  'w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/90 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#0A1238] dark:focus:border-[#FF5E00] focus:outline-none focus:ring-2 focus:ring-[#0A1238]/15 dark:focus:ring-[#FF5E00]/20 transition-all min-w-0';
 
 const labelClass =
   'block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5 truncate';
@@ -118,15 +109,9 @@ export function InvoiceEditor({
   onGoToStep,
   invoice,
   onChangeInvoice,
-  autoDailyDate,
-  onToggleAutoDailyDate,
-  autoIncrement,
-  onToggleAutoIncrement,
   savedClients,
   onSaveClientPreset,
   onOpenDrawer,
-  onSaveCurrentQuotation,
-  onCreateNewQuotation,
   onLoadSampleQuotation,
   onAutoSaveCompanyDefaults,
   onSaveCompanyDefaults,
@@ -291,53 +276,33 @@ export function InvoiceEditor({
     }
   };
 
-  const nextPreviewNumber = incrementQuotationNumber(invoice.meta.quotationNo || '25');
-
   return (
     <div className="flex flex-col h-full w-full min-w-0 overflow-hidden bg-white dark:bg-slate-900 lg:border-r border-slate-200 dark:border-slate-800">
       {/* Workbench Quick Actions & Symmetrical 4-Step Progress Bar */}
-      <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 space-y-2.5 shrink-0 min-w-0">
+      <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0B1120] space-y-2.5 shrink-0 min-w-0">
         {/* Top Quick Action Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <motion.button
               whileTap={{ scale: 0.97 }}
               type="button"
-              onClick={onCreateNewQuotation}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <FilePlus2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-              New
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              type="button"
-              onClick={onSaveCurrentQuotation}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              Save
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              type="button"
               onClick={() => onOpenDrawer('quotations')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#0A1238]/40 dark:hover:border-[#FF5E00]/50 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <FolderOpen className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <FolderOpen className="w-3.5 h-3.5 text-[#0A1238] dark:text-[#FF5E00]" />
               History
             </motion.button>
             <motion.button
               whileTap={{ scale: 0.97 }}
               type="button"
               onClick={() => onGoToStep(4)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 step === 4
-                  ? 'border-blue-600/50 bg-blue-600/10 text-blue-600 dark:text-blue-400'
-                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'border-[#0A1238] dark:border-[#FF5E00] bg-[#0A1238]/[0.07] dark:bg-[#FF5E00]/15 text-[#0A1238] dark:text-[#FF5E00]'
+                  : 'border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
-              <Building2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <Building2 className="w-3.5 h-3.5 opacity-75" />
               Company
             </motion.button>
             <motion.button
@@ -345,7 +310,7 @@ export function InvoiceEditor({
               type="button"
               onClick={onOpenAccountModal}
               title={`Active Account: ${activeUserName} (Switch / Manage)`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
             >
               <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="truncate">{activeUserName}</span>
@@ -353,7 +318,7 @@ export function InvoiceEditor({
             <button
               type="button"
               onClick={onLoadSampleQuotation}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#0A1238] dark:hover:text-[#FF5E00] hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Sample
@@ -363,15 +328,15 @@ export function InvoiceEditor({
           <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono-tabular text-slate-500 dark:text-slate-400 min-w-0">
             <span className="truncate max-w-[90px]">#{invoice.meta.quotationNo || 'Draft'}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-semibold text-slate-900 dark:text-slate-100 shrink-0">
+            <span className="font-bold text-[#FF5E00] shrink-0">
               AED {formatCurrency(totals.grandTotal)}
             </span>
           </div>
         </div>
 
-        {/* Equal-Width 4-Step Guided Progress Bar */}
+        {/* Equal-Width 4-Step Guided Progress Bar with Shared Spring Highlight */}
         <div
-          className="grid grid-cols-4 gap-1.5 w-full min-w-0"
+          className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 w-full min-w-0"
           role="tablist"
           aria-label="Quotation Wizard Steps"
         >
@@ -385,26 +350,33 @@ export function InvoiceEditor({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => onGoToStep(item.step)}
-                className={`w-full min-w-0 px-1.5 sm:px-2 py-2 rounded-lg border text-left flex items-center justify-center sm:justify-start gap-1.5 transition-colors cursor-pointer overflow-hidden ${
+                className={`relative w-full min-w-0 px-1.5 sm:px-2 py-2 rounded-lg text-left flex items-center justify-center sm:justify-start gap-1.5 transition-colors cursor-pointer overflow-hidden ${
                   isActive
-                    ? 'border-blue-600 dark:border-blue-500 bg-blue-600 text-white shadow-xs'
+                    ? 'text-white'
                     : isCompleted
-                      ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-600'
-                      : 'border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                      ? 'text-slate-800 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800/70'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
+                {isActive && (
+                  <motion.span
+                    layoutId="wizard-step-bg"
+                    transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                    className="absolute inset-0 rounded-lg bg-[#0A1238] dark:bg-[#FF5E00] shadow-xs"
+                  />
+                )}
                 <span
-                  className={`hidden sm:flex w-5 h-5 rounded-md text-[10px] font-bold font-mono-tabular items-center justify-center shrink-0 ${
+                  className={`relative z-10 hidden sm:flex w-5 h-5 rounded-md text-[10px] font-bold font-mono-tabular items-center justify-center shrink-0 transition-colors ${
                     isActive
                       ? 'bg-white/20 text-white'
                       : isCompleted
-                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                        ? 'bg-[#FF5E00]/15 text-[#FF5E00]'
+                        : 'bg-slate-300/60 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   {isCompleted ? <Check className="w-3 h-3" /> : item.num}
                 </span>
-                <span className="text-[11px] sm:text-xs font-semibold truncate min-w-0">
+                <span className="relative z-10 text-[11px] sm:text-xs font-semibold truncate min-w-0">
                   {item.label}
                 </span>
               </button>
@@ -413,25 +385,25 @@ export function InvoiceEditor({
         </div>
       </div>
 
-      {/* Scrollable Step Content with Directional Slide Animation */}
+      {/* Scrollable Step Content with Directional Spring Slide Animation */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden studio-scroll p-4 sm:p-6 min-w-0">
         <AnimatePresence mode="wait" custom={direction}>
           {step === 1 && (
             <motion.div
               key="wizard-step-1"
               custom={direction}
-              initial={{ opacity: 0, x: direction * 16 }}
+              initial={{ opacity: 0, x: direction * 20 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: direction * -16 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ opacity: 0, x: direction * -20 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
               className="space-y-5 min-w-0"
             >
               <div className="min-w-0">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  Step 1 · Quotation Details &amp; Pricing Rules
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate font-display">
+                  Step 1 · Quotation Details &amp; Pricing
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Quotation numbers advance automatically after each PDF download or new quotation.
+                  Daily date and post-export quotation numbers update automatically in the background.
                 </p>
               </div>
 
@@ -451,7 +423,7 @@ export function InvoiceEditor({
                       className={`${inputClass} font-mono-tabular flex-1`}
                     />
                     <motion.button
-                      whileTap={{ scale: 0.95 }}
+                      whileTap={{ scale: 0.94 }}
                       type="button"
                       title="Increment quotation number"
                       onClick={() =>
@@ -460,7 +432,7 @@ export function InvoiceEditor({
                           incrementQuotationNumber(invoice.meta.quotationNo)
                         )
                       }
-                      className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0A1238]/40 dark:hover:border-[#FF5E00]/50 hover:bg-slate-100 dark:hover:bg-slate-700 transition-all whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       +1
                     </motion.button>
@@ -469,20 +441,12 @@ export function InvoiceEditor({
 
                 <div className="min-w-0">
                   <label className={labelClass} htmlFor="qt-date-picker">
-                    Date {autoDailyDate ? '(Auto Daily)' : '(Custom)'}
+                    Date
                   </label>
                   <DatePickerDropdown
                     id="qt-date-picker"
                     value={invoice.meta.date}
-                    onChange={(val) => {
-                      updateMeta('date', val);
-                      const todayStr = formatSlashDate(new Date());
-                      if (val === todayStr) {
-                        if (!autoDailyDate) onToggleAutoDailyDate(true);
-                      } else if (autoDailyDate) {
-                        onToggleAutoDailyDate(false);
-                      }
-                    }}
+                    onChange={(val) => updateMeta('date', val)}
                     placeholder="DD/MM/YYYY"
                   />
                 </div>
@@ -558,67 +522,6 @@ export function InvoiceEditor({
                   />
                 </div>
               </div>
-
-              {/* Daily Date & Number Automation Rules */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 divide-y divide-slate-200 dark:divide-slate-800 min-w-0">
-                <div className="p-4 flex items-center justify-between gap-4 min-w-0">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      Auto-Update Daily Date ({formatSlashDate(new Date())})
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {autoDailyDate
-                        ? 'Always stays synced to today’s date automatically each day.'
-                        : 'Manual date active — select Today or turn on to auto-sync daily.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-label="Auto-update daily date"
-                    aria-checked={autoDailyDate}
-                    onClick={() => onToggleAutoDailyDate(!autoDailyDate)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                      autoDailyDate ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        autoDailyDate ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="p-4 flex items-center justify-between gap-4 min-w-0">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      Auto-Increment Quotation No. on PDF Export
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {autoIncrement
-                        ? `Saves #${invoice.meta.quotationNo || '25'} to History and advances to #${nextPreviewNumber} after download.`
-                        : 'Off — keeps the current quotation number unchanged after downloading.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-label="Auto-increment quotation number"
-                    aria-checked={autoIncrement}
-                    onClick={() => onToggleAutoIncrement(!autoIncrement)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                      autoIncrement ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        autoIncrement ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
             </motion.div>
           )}
 
@@ -626,15 +529,15 @@ export function InvoiceEditor({
             <motion.div
               key="wizard-step-2"
               custom={direction}
-              initial={{ opacity: 0, x: direction * 16 }}
+              initial={{ opacity: 0, x: direction * 20 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: direction * -16 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ opacity: 0, x: direction * -20 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
               className="space-y-5 min-w-0"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate font-display">
                     Step 2 · Client Information
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -646,7 +549,7 @@ export function InvoiceEditor({
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={() => onOpenDrawer('clients')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                     Clients ({savedClients.length})
@@ -656,7 +559,7 @@ export function InvoiceEditor({
                     type="button"
                     onClick={() => onSaveClientPreset(invoice.client)}
                     disabled={!invoice.client.name.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-600/40 dark:border-blue-500/40 bg-blue-600/10 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-600/20 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#0A1238]/30 dark:border-[#FF5E00]/40 bg-[#0A1238]/[0.07] dark:bg-[#FF5E00]/15 px-3 py-1.5 text-xs font-semibold text-[#0A1238] dark:text-[#FF5E00] hover:bg-[#0A1238]/15 dark:hover:bg-[#FF5E00]/25 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <UserCheck className="w-3.5 h-3.5" />
                     Save Preset
@@ -718,15 +621,15 @@ export function InvoiceEditor({
             <motion.div
               key="wizard-step-3"
               custom={direction}
-              initial={{ opacity: 0, x: direction * 16 }}
+              initial={{ opacity: 0, x: direction * 20 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: direction * -16 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ opacity: 0, x: direction * -20 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
               className="space-y-5 min-w-0"
             >
               <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate font-display">
                     Step 3 · Quotation Line Items
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -737,7 +640,7 @@ export function InvoiceEditor({
                   whileTap={{ scale: 0.97 }}
                   type="button"
                   onClick={() => addItem(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-3.5 py-2 text-xs font-semibold text-white transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add Row
@@ -745,10 +648,10 @@ export function InvoiceEditor({
               </div>
 
               {/* Desktop/Tablet Inline Spreadsheet Table (100% Container-Fitted, Zero Horizontal Overflow) */}
-              <div className="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden w-full min-w-0">
+              <div className="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden w-full min-w-0 shadow-xs">
                 <table className="w-full border-collapse text-left table-fixed">
                   <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    <tr className="bg-[#0A1238]/[0.04] dark:bg-[#0A1238]/60 border-b border-slate-200 dark:border-slate-800 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                       <th className="w-[26px] py-2.5 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                         #
                       </th>
@@ -778,17 +681,18 @@ export function InvoiceEditor({
                       {lines.map((item, idx) => (
                         <motion.tr
                           key={item.id}
-                          initial={{ opacity: 0, y: -6 }}
+                          layout="position"
+                          initial={{ opacity: 0, y: -8 }}
                           animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, x: -12 }}
-                          transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                          className="group hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors align-middle"
+                          exit={{ opacity: 0, x: -16 }}
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="group hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition-colors align-middle"
                         >
                           <td className="px-1 py-1 text-center text-xs font-medium text-slate-400 dark:text-slate-500 font-mono-tabular border-r border-slate-200 dark:border-slate-800">
                             {idx + 1}
                           </td>
 
-                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-blue-50/40 dark:focus-within:bg-blue-950/30 focus-within:ring-1 focus-within:ring-inset focus-within:ring-blue-500">
+                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-[#FF5E00]/[0.04] dark:focus-within:bg-[#FF5E00]/10 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0A1238] dark:focus-within:ring-[#FF5E00]">
                             <textarea
                               ref={(el) => {
                                 descriptionInputRefs.current[item.id] = el;
@@ -802,7 +706,7 @@ export function InvoiceEditor({
                             />
                           </td>
 
-                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-blue-50/40 dark:focus-within:bg-blue-950/30 focus-within:ring-1 focus-within:ring-inset focus-within:ring-blue-500">
+                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-[#FF5E00]/[0.04] dark:focus-within:bg-[#FF5E00]/10 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0A1238] dark:focus-within:ring-[#FF5E00]">
                             <textarea
                               rows={2}
                               value={item.specification}
@@ -815,7 +719,7 @@ export function InvoiceEditor({
                             />
                           </td>
 
-                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-blue-50/40 dark:focus-within:bg-blue-950/30">
+                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-[#FF5E00]/[0.04] dark:focus-within:bg-[#FF5E00]/10">
                             <DropdownSelect
                               ariaLabel={`Item ${idx + 1} unit`}
                               value={item.unit}
@@ -828,7 +732,7 @@ export function InvoiceEditor({
                             />
                           </td>
 
-                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-blue-50/40 dark:focus-within:bg-blue-950/30 focus-within:ring-1 focus-within:ring-inset focus-within:ring-blue-500">
+                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-[#FF5E00]/[0.04] dark:focus-within:bg-[#FF5E00]/10 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0A1238] dark:focus-within:ring-[#FF5E00]">
                             <input
                               type="number"
                               step="any"
@@ -846,7 +750,7 @@ export function InvoiceEditor({
                             />
                           </td>
 
-                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-blue-50/40 dark:focus-within:bg-blue-950/30 focus-within:ring-1 focus-within:ring-inset focus-within:ring-blue-500">
+                          <td className="p-0 border-r border-slate-200 dark:border-slate-800 focus-within:bg-[#FF5E00]/[0.04] dark:focus-within:bg-[#FF5E00]/10 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0A1238] dark:focus-within:ring-[#FF5E00]">
                             <input
                               type="number"
                               step="any"
@@ -899,7 +803,7 @@ export function InvoiceEditor({
                   <button
                     type="button"
                     onClick={() => addItem(true)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A1238] dark:text-[#FF5E00] hover:opacity-80 transition-opacity cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Insert another line item
@@ -910,13 +814,19 @@ export function InvoiceEditor({
                 </div>
               </div>
 
-              {/* Mobile Symmetrical Line-Item Cards */}
+              {/* Mobile Symmetrical Line-Item Cards with Spring Row Transitions */}
               <div className="sm:hidden space-y-3">
-                {lines.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3.5 space-y-3 min-w-0"
-                  >
+                <AnimatePresence initial={false}>
+                  {lines.map((item, idx) => (
+                    <motion.div
+                      key={item.id}
+                      layout="position"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.96 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 p-3.5 space-y-3 min-w-0"
+                    >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 font-mono-tabular">
                         S.No #{idx + 1}
@@ -1014,8 +924,9 @@ export function InvoiceEditor({
                         AED {formatCurrency(item.total)}
                       </span>
                     </div>
-                  </div>
+                  </motion.div>
                 ))}
+                </AnimatePresence>
               </div>
 
               {/* Symmetrical Financial Summary Card with Quick Discount & Delivery Inputs */}
@@ -1099,7 +1010,7 @@ export function InvoiceEditor({
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       Grand Total (AED)
                     </div>
-                    <div className="text-sm font-bold text-orange-500 font-mono-tabular mt-0.5 truncate">
+                    <div className="text-sm font-bold text-[#FF5E00] font-mono-tabular mt-0.5 truncate">
                       {formatCurrency(totals.grandTotal)}
                     </div>
                   </div>
@@ -1119,16 +1030,16 @@ export function InvoiceEditor({
             <motion.div
               key="wizard-step-4"
               custom={direction}
-              initial={{ opacity: 0, x: direction * 16 }}
+              initial={{ opacity: 0, x: direction * 20 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: direction * -16 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ opacity: 0, x: direction * -20 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
               className="space-y-6 min-w-0"
             >
               {/* Export & Finalize Action Box */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 space-y-3 min-w-0">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0B1120] p-4 space-y-3 min-w-0">
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate font-display">
                     Step 4 · Company Header &amp; PDF Export
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1136,21 +1047,12 @@ export function InvoiceEditor({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2.5 pt-1 min-w-0">
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    type="button"
-                    onClick={onSaveCurrentQuotation}
-                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors overflow-hidden cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span className="truncate">Save History</span>
-                  </motion.button>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 min-w-0">
                   <motion.button
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={onPrintPdf}
-                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors overflow-hidden cursor-pointer"
+                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors overflow-hidden cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">Print PDF</span>
@@ -1160,7 +1062,7 @@ export function InvoiceEditor({
                     type="button"
                     onClick={onDownloadPdf}
                     disabled={isExporting || isSharingWhatsApp}
-                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors overflow-hidden cursor-pointer"
+                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-3 py-2 text-xs font-semibold text-white disabled:opacity-60 transition-colors overflow-hidden shadow-xs cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">
@@ -1172,7 +1074,7 @@ export function InvoiceEditor({
                     type="button"
                     onClick={onShareWhatsApp}
                     disabled={isExporting || isSharingWhatsApp}
-                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors overflow-hidden cursor-pointer"
+                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors overflow-hidden shadow-xs cursor-pointer"
                   >
                     <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">
@@ -1196,7 +1098,7 @@ export function InvoiceEditor({
                   <button
                     type="button"
                     onClick={onResetCompanyDefaults}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     Reset
                   </button>
@@ -1204,7 +1106,7 @@ export function InvoiceEditor({
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={() => onSaveCompanyDefaults(invoice.seller)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] text-xs font-semibold text-white transition-colors cursor-pointer"
                   >
                     <Building2 className="w-3.5 h-3.5" />
                     Save Defaults
@@ -1396,13 +1298,13 @@ export function InvoiceEditor({
       </div>
 
       {/* Symmetrical Pinned Wizard Footer (Back · Step X of 4 · Next/Download) */}
-      <div className="px-3 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 flex items-center justify-between gap-2 sm:gap-3 shrink-0 min-w-0">
+      <div className="px-3 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-[#0B1120] flex items-center justify-between gap-2 sm:gap-3 shrink-0 min-w-0">
         <motion.button
           whileTap={{ scale: 0.97 }}
           type="button"
           disabled={step === 1}
           onClick={() => onGoToStep((step - 1) as WizardStep)}
-          className="min-h-[40px] px-3 sm:px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           Back
@@ -1417,7 +1319,7 @@ export function InvoiceEditor({
             whileTap={{ scale: 0.97 }}
             type="button"
             onClick={() => onGoToStep((step + 1) as WizardStep)}
-            className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
           >
             Next Step
             <ArrowRight className="w-3.5 h-3.5" />
@@ -1428,7 +1330,7 @@ export function InvoiceEditor({
             type="button"
             onClick={onDownloadPdf}
             disabled={isExporting || isSharingWhatsApp}
-            className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] text-xs font-semibold text-white disabled:opacity-60 inline-flex items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span className="min-[380px]:hidden">{isExporting ? '...' : 'Save PDF'}</span>

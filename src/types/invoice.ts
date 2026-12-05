@@ -77,3 +77,4 @@ export interface UserAccount {
   createdAt: string;
 }
 
+export type CloudSyncState = 'synced' | 'syncing' | 'offline' | 'error' | 'local-only';
