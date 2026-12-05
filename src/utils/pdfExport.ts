@@ -1,5 +1,8 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
+import { QuotationDocument } from '../types/invoice';
+import { calculateQuotation } from './invoiceStorage';
+import { formatCurrency } from './numberToWords';
 
 function sanitizeFilenamePart(value: string, fallback: string): string {
   const cleaned = value
@@ -9,11 +12,18 @@ function sanitizeFilenamePart(value: string, fallback: string): string {
   return cleaned || fallback;
 }
 
-export async function downloadInvoicePdf(
+export interface BuiltPdfResult {
+  pdf: jsPDF;
+  blob: Blob;
+  file: File;
+  filename: string;
+}
+
+export async function buildQuotationPdf(
   element: HTMLElement,
   clientName: string,
   quotationNo: string
-): Promise<string> {
+): Promise<BuiltPdfResult> {
   // Ensure web fonts (including Noto Sans Arabic & Great Vibes) are loaded before rasterizing
   if (document.fonts && document.fonts.ready) {
     await document.fonts.ready;
@@ -54,6 +64,75 @@ export async function downloadInvoicePdf(
   const safeNo = sanitizeFilenamePart(quotationNo, 'QT');
   const filename = `${safeClient}_${safeNo}.pdf`;
 
+  const blob = pdf.output('blob');
+  const file = new File([blob], filename, { type: 'application/pdf' });
+
+  return { pdf, blob, file, filename };
+}
+
+export async function downloadInvoicePdf(
+  element: HTMLElement,
+  clientName: string,
+  quotationNo: string
+): Promise<string> {
+  const { pdf, filename } = await buildQuotationPdf(element, clientName, quotationNo);
   pdf.save(filename);
   return filename;
+}
+
+export function formatWhatsAppSummary(doc: QuotationDocument): string {
+  const { totals } = calculateQuotation(doc.items, doc.meta.discount, doc.meta.vatPercent);
+  const company = `${doc.seller.companyNamePrimary} ${doc.seller.companyNameSecondary}`.trim();
+  const lines: string[] = [
+    `Hello${doc.client.name.trim() ? ` ${doc.client.name.trim()}` : ''},`,
+    `Please find attached our ${doc.seller.documentTitle || 'Quotation'} #${doc.meta.quotationNo || '-'} dated ${doc.meta.date || '-'} from ${company}.`,
+    '',
+    `Grand Total: AED ${formatCurrency(totals.grandTotal)}`,
+    '',
+    doc.seller.thankYouSubtext || 'Thank you for your business!',
+  ];
+  return lines.join('\n');
+}
+
+export interface WhatsAppShareOutcome {
+  status: 'native-shared' | 'cancelled' | 'downloaded-fallback';
+  filename: string;
+}
+
+export async function shareQuotationOnWhatsApp(
+  element: HTMLElement,
+  doc: QuotationDocument
+): Promise<WhatsAppShareOutcome> {
+  const { pdf, file, filename } = await buildQuotationPdf(
+    element,
+    doc.client.name,
+    doc.meta.quotationNo
+  );
+
+  const summary = formatWhatsAppSummary(doc);
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function'
+  ) {
+    try {
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `${doc.seller.documentTitle || 'Quotation'} #${doc.meta.quotationNo}`,
+          text: summary,
+        });
+        return { status: 'native-shared', filename };
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { status: 'cancelled', filename };
+      }
+      // Fall through to PDF download + WhatsApp handoff modal
+    }
+  }
+
+  pdf.save(filename);
+  return { status: 'downloaded-fallback', filename };
 }

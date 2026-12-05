@@ -9,6 +9,7 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  MessageCircle,
   Plus,
   Printer,
   RotateCcw,
@@ -57,8 +58,10 @@ interface InvoiceEditorProps {
   onSaveCompanyDefaults: (seller: SellerProfile) => void;
   onResetCompanyDefaults: () => void;
   onDownloadPdf: () => void;
+  onShareWhatsApp: () => void;
   onPrintPdf: () => void;
   isExporting: boolean;
+  isSharingWhatsApp: boolean;
 }
 
 const STEP_META: { step: WizardStep; num: string; label: string }[] = [
@@ -125,8 +128,10 @@ export function InvoiceEditor({
   onSaveCompanyDefaults,
   onResetCompanyDefaults,
   onDownloadPdf,
+  onShareWhatsApp,
   onPrintPdf,
   isExporting,
+  isSharingWhatsApp,
 }: InvoiceEditorProps) {
   const descriptionInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
@@ -660,28 +665,28 @@ export function InvoiceEditor({
                 <table className="w-full border-collapse text-left table-fixed">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                      <th className="w-[28px] py-2.5 px-1 text-center border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[26px] py-2.5 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                         #
                       </th>
                       <th className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
                         Description
                       </th>
-                      <th className="w-[24%] py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[20%] py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
                         Size / Spec
                       </th>
-                      <th className="w-[64px] py-2.5 px-1 text-center border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[60px] py-2.5 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                         Unit
                       </th>
-                      <th className="w-[58px] py-2.5 px-1.5 text-right border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[52px] py-2.5 px-1 text-right border-r border-slate-200 dark:border-slate-800">
                         Qty
                       </th>
-                      <th className="w-[62px] py-2.5 px-1.5 text-right border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[54px] py-2.5 px-1 text-right border-r border-slate-200 dark:border-slate-800">
                         Rate
                       </th>
-                      <th className="w-[74px] py-2.5 px-1.5 text-right border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[68px] py-2.5 px-1.5 text-right border-r border-slate-200 dark:border-slate-800">
                         Total
                       </th>
-                      <th className="w-[48px] py-2.5 px-1 text-center">Act</th>
+                      <th className="w-[44px] py-2.5 px-1 text-center">Act</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -981,34 +986,48 @@ export function InvoiceEditor({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2.5 pt-1 min-w-0">
                   <motion.button
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={onSaveCurrentQuotation}
-                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors overflow-hidden cursor-pointer"
                   >
-                    <Save className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    Save History
+                    <Save className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="truncate">Save History</span>
                   </motion.button>
                   <motion.button
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={onPrintPdf}
-                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors overflow-hidden cursor-pointer"
                   >
-                    <Printer className="w-3.5 h-3.5" />
-                    Print PDF
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Print PDF</span>
                   </motion.button>
                   <motion.button
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={onDownloadPdf}
-                    disabled={isExporting}
-                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                    disabled={isExporting || isSharingWhatsApp}
+                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors overflow-hidden cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    {isExporting ? 'Generating...' : 'Download PDF'}
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {isExporting ? 'Generating...' : 'Download PDF'}
+                    </span>
+                  </motion.button>
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    type="button"
+                    onClick={onShareWhatsApp}
+                    disabled={isExporting || isSharingWhatsApp}
+                    className="w-full min-w-0 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors overflow-hidden cursor-pointer"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {isSharingWhatsApp ? 'Preparing...' : 'Send WhatsApp'}
+                    </span>
                   </motion.button>
                 </div>
               </div>
@@ -1222,13 +1241,13 @@ export function InvoiceEditor({
       </div>
 
       {/* Symmetrical Pinned Wizard Footer (Back · Step X of 4 · Next/Download) */}
-      <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 flex items-center justify-between gap-3 shrink-0 min-w-0">
+      <div className="px-3 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 flex items-center justify-between gap-2 sm:gap-3 shrink-0 min-w-0">
         <motion.button
           whileTap={{ scale: 0.97 }}
           type="button"
           disabled={step === 1}
           onClick={() => onGoToStep((step - 1) as WizardStep)}
-          className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[40px] px-3 sm:px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           Back
@@ -1243,7 +1262,7 @@ export function InvoiceEditor({
             whileTap={{ scale: 0.97 }}
             type="button"
             onClick={() => onGoToStep((step + 1) as WizardStep)}
-            className="min-h-[40px] px-4 sm:px-5 py-2 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Next Step
             <ArrowRight className="w-3.5 h-3.5" />
@@ -1253,11 +1272,14 @@ export function InvoiceEditor({
             whileTap={{ scale: 0.97 }}
             type="button"
             onClick={onDownloadPdf}
-            disabled={isExporting}
-            className="min-h-[40px] px-4 sm:px-5 py-2 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={isExporting || isSharingWhatsApp}
+            className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            {isExporting ? 'Generating...' : 'Download PDF'}
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span className="min-[380px]:hidden">{isExporting ? '...' : 'Save PDF'}</span>
+            <span className="hidden min-[380px]:inline">
+              {isExporting ? 'Generating...' : 'Download PDF'}
+            </span>
           </motion.button>
         )}
       </div>

@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   FileEdit,
+  MessageCircle,
   Moon,
   Printer,
   Sun,
@@ -13,6 +14,7 @@ import {
 import { InvoiceEditor, WizardStep } from './components/InvoiceEditor';
 import { InvoiceSheet } from './components/InvoiceSheet';
 import { DrawerSection, SavedDrawer } from './components/SavedDrawer';
+import { WhatsAppModal } from './components/WhatsAppModal';
 import {
   ClientDetails,
   QuotationDocument,
@@ -40,7 +42,11 @@ import {
   saveQuotationsList,
   saveSellerProfile,
 } from './utils/invoiceStorage';
-import { downloadInvoicePdf } from './utils/pdfExport';
+import {
+  downloadInvoicePdf,
+  formatWhatsAppSummary,
+  shareQuotationOnWhatsApp,
+} from './utils/pdfExport';
 
 type ZoomMode = 'fit' | '0.75' | '1';
 type MobilePane = 'edit' | 'preview';
@@ -98,6 +104,18 @@ export default function App() {
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
   const [fitScale, setFitScale] = useState<number>(0.62);
   const [isExporting, setIsExporting] = useState(false);
+  const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
+  const [whatsAppModal, setWhatsAppModal] = useState<{
+    isOpen: boolean;
+    filename: string;
+    quotationNo: string;
+    message: string;
+  }>({
+    isOpen: false,
+    filename: '',
+    quotationNo: '',
+    message: '',
+  });
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const previewViewportRef = useRef<HTMLDivElement | null>(null);
@@ -279,6 +297,58 @@ export default function App() {
     }
   };
 
+  const handleShareWhatsApp = async () => {
+    if (!exportSheetRef.current || isExporting || isSharingWhatsApp) return;
+    setIsSharingWhatsApp(true);
+    try {
+      const snapshot = quotation;
+      const currentNo = snapshot.meta.quotationNo || nextQuotationNo;
+      const summary = formatWhatsAppSummary(snapshot);
+
+      const outcome = await shareQuotationOnWhatsApp(exportSheetRef.current, snapshot);
+      if (outcome.status === 'cancelled') {
+        return;
+      }
+
+      // Save the exported quotation snapshot before advancing the sequential number
+      upsertSavedQuotation(snapshot);
+
+      let nextNoNotice = '';
+      if (autoIncrement) {
+        const incrementedNo = incrementQuotationNumber(currentNo);
+        setNextQuotationNo(incrementedNo);
+        saveNextQuotationNumber(incrementedNo);
+        setQuotation((prev) => ({
+          ...prev,
+          id: `qt-${Date.now()}`,
+          updatedAt: new Date().toISOString(),
+          meta: {
+            ...prev.meta,
+            quotationNo: incrementedNo,
+          },
+        }));
+        nextNoNotice = ` · Next #${incrementedNo}`;
+      }
+
+      if (outcome.status === 'native-shared') {
+        showToast(`Sent ${outcome.filename} to WhatsApp${nextNoNotice}`);
+      } else {
+        setWhatsAppModal({
+          isOpen: true,
+          filename: outcome.filename,
+          quotationNo: currentNo,
+          message: summary,
+        });
+        showToast(`Saved ${outcome.filename} — ready to attach on WhatsApp${nextNoNotice}`);
+      }
+    } catch (err) {
+      console.error('WhatsApp PDF share failed:', err);
+      showToast('Could not prepare PDF for WhatsApp. Try Download PDF instead.', 'error');
+    } finally {
+      setIsSharingWhatsApp(false);
+    }
+  };
+
   const handlePrintPdf = () => {
     window.print();
   };
@@ -405,7 +475,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
         {/* Top Bar (Strict 3-zone contract, hidden on print) */}
-        <header className="no-print h-14 w-full max-w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4 xl:gap-8 shrink-0">
+        <header className="no-print h-14 w-full max-w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 xl:px-6 flex items-center justify-between gap-2 sm:gap-4 xl:gap-6 shrink-0 overflow-hidden">
           {/* Zone 1: Single text element wordmark */}
           <a
             href="#top"
@@ -413,13 +483,13 @@ export default function App() {
               e.preventDefault();
               goToStep(1);
             }}
-            className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 font-display"
+            className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate min-w-0 font-display"
           >
             Quotation Studio
           </a>
 
           {/* Zone 2: Clean single-line navigation links */}
-          <nav className="hidden lg:flex items-center gap-4 xl:gap-6 text-xs xl:text-sm font-medium text-slate-600 dark:text-slate-400 h-full min-w-0">
+          <nav className="hidden lg:flex items-center gap-3 xl:gap-5 text-xs xl:text-sm font-medium text-slate-600 dark:text-slate-400 h-full min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => goToStep(1)}
@@ -491,12 +561,12 @@ export default function App() {
           </nav>
 
           {/* Zone 3: Primary CTA (+ mobile theme toggle) */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              className="lg:hidden p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="lg:hidden p-1.5 sm:p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" />
@@ -507,12 +577,29 @@ export default function App() {
             <motion.button
               whileTap={{ scale: 0.97 }}
               type="button"
-              onClick={handleDownloadPdf}
-              disabled={isExporting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={handleShareWhatsApp}
+              disabled={isExporting || isSharingWhatsApp}
+              aria-label="Generate PDF and Send on WhatsApp"
+              title="Generate PDF & Send on WhatsApp"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              {isExporting ? 'Generating...' : 'Download PDF'}
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden min-[420px]:inline">
+                {isSharingWhatsApp ? 'Sending...' : 'WhatsApp'}
+              </span>
+            </motion.button>
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={isExporting || isSharingWhatsApp}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">{isExporting ? '...' : 'PDF'}</span>
+              <span className="hidden sm:inline">
+                {isExporting ? 'Generating...' : 'Download PDF'}
+              </span>
             </motion.button>
           </div>
         </header>
@@ -550,7 +637,7 @@ export default function App() {
           {/* Left: 4-Step Wizard Workbench */}
           <div
             className={`w-full min-w-0 shrink-0 lg:h-full overflow-hidden transition-[width] duration-200 ease-out ${
-              isWideEditorStep ? 'lg:w-[54%] xl:w-[630px]' : 'lg:w-[49%] xl:w-[540px]'
+              isWideEditorStep ? 'lg:w-[56%] xl:w-[640px]' : 'lg:w-[49%] xl:w-[540px]'
             } ${mobilePane === 'edit' ? 'block flex-1 lg:flex-none' : 'hidden lg:block'}`}
           >
             <InvoiceEditor
@@ -572,8 +659,10 @@ export default function App() {
               onSaveCompanyDefaults={handleSaveCompanyDefaults}
               onResetCompanyDefaults={handleResetCompanyDefaults}
               onDownloadPdf={handleDownloadPdf}
+              onShareWhatsApp={handleShareWhatsApp}
               onPrintPdf={handlePrintPdf}
               isExporting={isExporting}
+              isSharingWhatsApp={isSharingWhatsApp}
             />
           </div>
 
@@ -673,6 +762,15 @@ export default function App() {
           onSaveClientPreset={handleSaveClientPreset}
           onApplyClientPreset={handleApplyClientPreset}
           onDeleteClientPreset={handleDeleteClientPreset}
+        />
+
+        {/* WhatsApp PDF Send Modal */}
+        <WhatsAppModal
+          isOpen={whatsAppModal.isOpen}
+          filename={whatsAppModal.filename}
+          quotationNo={whatsAppModal.quotationNo}
+          initialMessage={whatsAppModal.message}
+          onClose={() => setWhatsAppModal((prev) => ({ ...prev, isOpen: false }))}
         />
 
         {/* Off-screen unscaled A4 Sheet for crisp 2.5x PNG->PDF export */}
