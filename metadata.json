@@ -1,0 +1,6 @@
+{
+  "name": "Zahrat Al Nouf Quotation Studio",
+  "description": "Create, customize, and export ZAHRAT AL NOUF BLDG MAT LLC Quotation PDFs with automatic sequential quotation numbering, live A4 preview, and saved client profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
