@@ -110,12 +110,16 @@ export function saveAutoDailyDateSetting(userId: string, enabled: boolean): void
   }
 }
 
+function createUniqueId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export function createSampleQuotation(
   seller: SellerProfile = DEFAULT_SELLER_PROFILE,
   quotationNo = '1'
 ): QuotationDocument {
   return {
-    id: `qt-${Date.now()}`,
+    id: createUniqueId('qt'),
     updatedAt: new Date().toISOString(),
     seller: { ...seller },
     client: {
@@ -147,7 +151,7 @@ export function createBlankQuotation(
   nextQuotationNo: string
 ): QuotationDocument {
   return {
-    id: `qt-${Date.now()}`,
+    id: createUniqueId('qt'),
     updatedAt: new Date().toISOString(),
     seller: { ...seller },
     client: {
@@ -163,11 +167,11 @@ export function createBlankQuotation(
     },
     items: [
       {
-        id: `item-${Date.now()}`,
+        id: createUniqueId('item'),
         description: '',
         specification: '',
         unit: 'PCS',
-        quantity: 1,
+        quantity: 0,
         rate: 0,
       },
     ],
@@ -260,17 +264,17 @@ function normalizeQuotation(raw: unknown): QuotationDocument | null {
         }))
       : [
           {
-            id: `item-${Date.now()}`,
+            id: createUniqueId('item'),
             description: '',
             specification: '',
             unit: 'PCS',
-            quantity: 1,
+            quantity: 0,
             rate: 0,
           },
         ];
 
   return {
-    id: typeof candidate.id === 'string' && candidate.id ? candidate.id : `qt-${Date.now()}`,
+    id: typeof candidate.id === 'string' && candidate.id ? candidate.id : createUniqueId('qt'),
     updatedAt:
       typeof candidate.updatedAt === 'string' ? candidate.updatedAt : new Date().toISOString(),
     seller: {

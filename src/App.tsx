@@ -123,7 +123,11 @@ function hasMeaningfulQuotationContent(doc: QuotationDocument): boolean {
     Boolean(doc.client.name.trim()) ||
     Boolean(doc.client.address.trim()) ||
     doc.items.some(
-      (it) => Boolean(it.description.trim()) || it.rate > 0 || it.quantity > 1
+      (it) =>
+        Boolean(it.description.trim()) ||
+        Boolean(it.specification.trim()) ||
+        it.rate > 0 ||
+        it.quantity > 0
     ) ||
     doc.meta.discount > 0 ||
     doc.meta.deliveryCharges > 0
@@ -516,50 +520,56 @@ export default function App() {
       setSavedQuotations(mergedDocs);
       saveQuotationsList(staffId, mergedDocs);
 
-      if (
-        initialRemoteDraftCheckedStaffRef.current !== staffId &&
-        summaries.length > 0 &&
-        !hasEditedCurrentDocRef.current
-      ) {
+      if (initialRemoteDraftCheckedStaffRef.current !== staffId) {
         initialRemoteDraftCheckedStaffRef.current = staffId;
-        const bundle = cloudStaffBundlesRef.current.find((b) => b.account.id === staffId);
-        const targetSummary =
-          (bundle?.activeQuotationId
-            ? summaries.find((s) => s.id === bundle.activeQuotationId)
-            : undefined) || summaries[0];
+        if (summaries.length > 0 && !hasEditedCurrentDocRef.current) {
+          const bundle = cloudStaffBundlesRef.current.find((b) => b.account.id === staffId);
+          const targetSummary =
+            (bundle?.activeQuotationId
+              ? summaries.find((s) => s.id === bundle.activeQuotationId)
+              : undefined) || summaries[0];
 
-        const localDraft = loadActiveDraft(staffId);
-        const localDraftEmpty = !localDraft || !hasMeaningfulQuotationContent(localDraft);
-        const remoteNewerThanLocal =
-          localDraft &&
-          new Date(targetSummary.updatedAt).getTime() >
-            new Date(localDraft.updatedAt).getTime() + 1500;
+          const localDraft = loadActiveDraft(staffId);
+          const localDraftEmpty = !localDraft || !hasMeaningfulQuotationContent(localDraft);
+          const remoteNewerThanLocal =
+            localDraft &&
+            new Date(targetSummary.updatedAt).getTime() >
+              new Date(localDraft.updatedAt).getTime() + 1500;
 
-        if (targetSummary && (localDraftEmpty || remoteNewerThanLocal)) {
-          try {
-            const fullDoc = await fetchQuotationWithItemsFromCloud(
-              ownerUid,
-              staffId,
-              targetSummary
-            );
-            if (isCancelled || hasEditedCurrentDocRef.current) return;
+          if (targetSummary && (localDraftEmpty || remoteNewerThanLocal)) {
+            const docIdBeforeFetch = quotationRef.current.id;
+            try {
+              const fullDoc = await fetchQuotationWithItemsFromCloud(
+                ownerUid,
+                staffId,
+                targetSummary
+              );
+              if (
+                isCancelled ||
+                hasEditedCurrentDocRef.current ||
+                quotationRef.current.id !== docIdBeforeFetch
+              ) {
+                return;
+              }
 
-            const shouldAutoDate = bundle ? bundle.autoDailyDate : autoDailyDateRef.current;
-            const finalDoc: QuotationDocument = shouldAutoDate
-              ? {
-                  ...fullDoc,
-                  meta: {
-                    ...fullDoc.meta,
-                    date: formatSlashDate(new Date()),
-                  },
-                }
-              : fullDoc;
+              const shouldAutoDate = bundle ? bundle.autoDailyDate : autoDailyDateRef.current;
+              const finalDoc: QuotationDocument = shouldAutoDate
+                ? {
+                    ...fullDoc,
+                    meta: {
+                      ...fullDoc.meta,
+                      date: formatSlashDate(new Date()),
+                    },
+                  }
+                : fullDoc;
 
-            lastSyncedQuotationSigRef.current = buildQuotationSyncSignature(finalDoc);
-            setQuotation(finalDoc);
-            saveActiveDraft(staffId, finalDoc);
-          } catch {
-            // Keep existing draft if fetching items fails momentarily
+              lastSyncedQuotationSigRef.current = buildQuotationSyncSignature(finalDoc);
+              quotationRef.current = finalDoc;
+              setQuotation(finalDoc);
+              saveActiveDraft(staffId, finalDoc);
+            } catch {
+              // Keep existing draft if fetching items fails momentarily
+            }
           }
         }
       }
@@ -1089,7 +1099,10 @@ export default function App() {
     }
   };
 
-  const upsertSavedQuotation = (docToSave: QuotationDocument): QuotationDocument => {
+  const upsertSavedQuotation = (
+    docToSave: QuotationDocument,
+    options?: { skipActivePointerUpdate?: boolean }
+  ): QuotationDocument => {
     const { totals } = calculateQuotation(
       docToSave.items,
       docToSave.meta.discount,
@@ -1124,11 +1137,13 @@ export default function App() {
       void saveQuotationWithItemsToCloud(cloudUser.uid, activeUser.id, stampedDoc).catch(() => {
         lastSyncedQuotationSigRef.current = '';
       });
-      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-        activeQuotationId: targetSafeId,
-      }).catch(() => {
-        // Non-blocking pointer update
-      });
+      if (!options?.skipActivePointerUpdate) {
+        void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+          activeQuotationId: targetSafeId,
+        }).catch(() => {
+          // Non-blocking pointer update
+        });
+      }
     }
 
     return stampedDoc;
@@ -1150,8 +1165,10 @@ export default function App() {
       },
     };
 
+    initialRemoteDraftCheckedStaffRef.current = activeUser.id;
     hasEditedCurrentDocRef.current = false;
     lastSyncedQuotationSigRef.current = '';
+    quotationRef.current = freshDoc;
     if (shouldSaveNextNo) {
       setNextQuotationNo(nextNo);
       saveNextQuotationNumber(activeUser.id, nextNo);
@@ -1174,7 +1191,7 @@ export default function App() {
     if (!activeUser || !exportSheetRef.current || isExporting) return;
     setIsExporting(true);
     try {
-      const snapshot = quotation;
+      const snapshot = quotationRef.current;
       const currentNo = snapshot.meta.quotationNo || nextQuotationNo;
       const filename = await downloadInvoicePdf(
         exportSheetRef.current,
@@ -1182,7 +1199,7 @@ export default function App() {
         currentNo
       );
 
-      upsertSavedQuotation(snapshot);
+      upsertSavedQuotation(snapshot, { skipActivePointerUpdate: true });
 
       const nextNo = autoIncrement ? incrementQuotationNumber(currentNo) : currentNo;
       resetEditorAfterPdfExport(snapshot, nextNo, autoIncrement);
@@ -1204,16 +1221,17 @@ export default function App() {
     if (!activeUser || !exportSheetRef.current || isExporting || isSharingWhatsApp) return;
     setIsSharingWhatsApp(true);
     try {
-      const snapshot = quotation;
+      const snapshot = quotationRef.current;
       const currentNo = snapshot.meta.quotationNo || nextQuotationNo;
       const summary = formatWhatsAppSummary(snapshot);
 
       const outcome = await shareQuotationOnWhatsApp(exportSheetRef.current, snapshot);
       if (outcome.status === 'cancelled') {
+        showToast('WhatsApp share cancelled — quotation kept.', 'error');
         return;
       }
 
-      upsertSavedQuotation(snapshot);
+      upsertSavedQuotation(snapshot, { skipActivePointerUpdate: true });
 
       const nextNo = autoIncrement ? incrementQuotationNumber(currentNo) : currentNo;
       resetEditorAfterPdfExport(snapshot, nextNo, autoIncrement);
@@ -1277,8 +1295,10 @@ export default function App() {
         setAutoDailyDate(false);
         saveAutoDailyDateSetting(activeUser.id, false);
       }
+      initialRemoteDraftCheckedStaffRef.current = activeUser.id;
       hasEditedCurrentDocRef.current = false;
       lastSyncedQuotationSigRef.current = buildQuotationSyncSignature(fullDoc);
+      quotationRef.current = fullDoc;
       setQuotation(fullDoc);
       goToStep(1);
       if (cloudUser) {
@@ -1303,21 +1323,26 @@ export default function App() {
       const todayStr = formatSlashDate(new Date());
       const duplicated: QuotationDocument = {
         ...fullDoc,
-        id: `qt-${Date.now()}`,
+        id: `qt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         updatedAt: new Date().toISOString(),
         meta: {
           ...fullDoc.meta,
           quotationNo: bumpedNo,
           date: todayStr,
         },
-        items: fullDoc.items.map((it, idx) => ({ ...it, id: `item-${Date.now()}-${idx}` })),
+        items: fullDoc.items.map((it, idx) => ({
+          ...it,
+          id: `item-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        })),
       };
+      initialRemoteDraftCheckedStaffRef.current = activeUser.id;
       hasEditedCurrentDocRef.current = true;
       lastSyncedQuotationSigRef.current = '';
       setNextQuotationNo(bumpedNo);
       saveNextQuotationNumber(activeUser.id, bumpedNo);
       setAutoDailyDate(true);
       saveAutoDailyDateSetting(activeUser.id, true);
+      quotationRef.current = duplicated;
       setQuotation(duplicated);
       upsertSavedQuotation(duplicated);
       if (cloudUser) {
@@ -1354,7 +1379,7 @@ export default function App() {
   const handleCreateNewQuotation = () => {
     if (!activeUser) return;
     if (hasMeaningfulQuotationContent(quotation)) {
-      upsertSavedQuotation(quotation);
+      upsertSavedQuotation(quotation, { skipActivePointerUpdate: true });
     }
 
     const baseNo =
@@ -1365,13 +1390,16 @@ export default function App() {
     const nextNo = incrementQuotationNumber(baseNo);
     const blankDoc = createBlankQuotation(sellerDefaults, nextNo);
 
+    initialRemoteDraftCheckedStaffRef.current = activeUser.id;
     hasEditedCurrentDocRef.current = false;
     lastSyncedQuotationSigRef.current = '';
     setNextQuotationNo(nextNo);
     saveNextQuotationNumber(activeUser.id, nextNo);
     setAutoDailyDate(true);
     saveAutoDailyDateSetting(activeUser.id, true);
+    quotationRef.current = blankDoc;
     setQuotation(blankDoc);
+    saveActiveDraft(activeUser.id, blankDoc);
 
     if (cloudUser) {
       void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
@@ -1391,10 +1419,12 @@ export default function App() {
     if (!activeUser) return;
     const sampleNo = activeUser.startingQuotationNo || '1';
     const sampleDoc = createSampleQuotation(sellerDefaults, sampleNo);
+    initialRemoteDraftCheckedStaffRef.current = activeUser.id;
     hasEditedCurrentDocRef.current = false;
     lastSyncedQuotationSigRef.current = '';
     setAutoDailyDate(true);
     saveAutoDailyDateSetting(activeUser.id, true);
+    quotationRef.current = sampleDoc;
     setQuotation(sampleDoc);
     if (cloudUser) {
       void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {

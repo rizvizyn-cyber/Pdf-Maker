@@ -24,9 +24,12 @@ export async function buildQuotationPdf(
   clientName: string,
   quotationNo: string
 ): Promise<BuiltPdfResult> {
-  // Ensure web fonts (including Noto Sans Arabic & Great Vibes) are loaded before rasterizing
+  // Ensure web fonts (including Noto Sans Arabic & Great Vibes) are loaded without hanging offline
   if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready;
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+    ]);
   }
 
   const baseOptions = {
@@ -45,7 +48,11 @@ export async function buildQuotationPdf(
   try {
     dataUrl = await toPng(element, baseOptions);
   } catch {
-    dataUrl = await toPng(element, { ...baseOptions, skipFonts: true });
+    try {
+      dataUrl = await toPng(element, { ...baseOptions, skipFonts: true });
+    } catch {
+      dataUrl = await toPng(element, { ...baseOptions, skipFonts: true, pixelRatio: 1.5 });
+    }
   }
 
   const pdf = new jsPDF({

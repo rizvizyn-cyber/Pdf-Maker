@@ -208,7 +208,7 @@ export function InvoiceEditor({
       description: '',
       specification: '',
       unit: invoice.items[invoice.items.length - 1]?.unit || 'PCS',
-      quantity: 1,
+      quantity: 0,
       rate: 0,
     };
     onChangeInvoice((prev) => ({

@@ -497,11 +497,11 @@ export async function fetchQuotationWithItemsFromCloud(
         ? itemEntries.map((entry) => entry.item)
         : [
             {
-              id: `item_${Date.now()}`,
+              id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               description: '',
               specification: '',
               unit: 'PCS',
-              quantity: 1,
+              quantity: 0,
               rate: 0,
             },
           ];
