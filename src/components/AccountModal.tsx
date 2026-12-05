@@ -2,13 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
-  Cloud,
   Eye,
   EyeOff,
   KeyRound,
   Lock,
   LogIn,
-  LogOut,
   Moon,
   Sun,
   Trash2,
@@ -17,31 +15,28 @@ import {
   X,
 } from 'lucide-react';
 import { UserAccount } from '../types/invoice';
-import { hashPin, normalizeAccountName } from '../utils/accountStorage';
-import { toSafeFirestoreId } from '../utils/cloudSync';
+import { hasLegacyWorkspaceData } from '../utils/accountStorage';
 
 type AuthTab = 'signin' | 'create';
 
 interface AccountModalProps {
   mode: 'gate' | 'modal';
   isOpen: boolean;
-  cloudUserEmail: string | null;
-  isSigningInGoogle?: boolean;
-  googleAuthError?: string;
-  onGoogleSignIn: () => void;
-  onGoogleSignOut: () => void;
-  cloudAccounts: UserAccount[];
+  localAccounts: UserAccount[];
   activeUser: UserAccount | null;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
-  onCreateStaffAccount: (params: {
-    id: string;
+  onSignInWithPin: (params: {
     name: string;
-    pinHash: string;
+    pin: string;
+  }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onCreateAccountWithPin: (params: {
+    name: string;
+    pin: string;
     startingQuotationNo: string;
-  }) => Promise<void>;
-  onSelectAuthenticatedUser: (user: UserAccount, isNewAccount: boolean) => void;
-  onDeleteStaffAccount: (userId: string) => Promise<void>;
+    importExistingData: boolean;
+  }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onDeleteAccount: (userId: string) => Promise<void>;
   onSignOutStaff: () => void;
   onClose?: () => void;
 }
@@ -52,22 +47,17 @@ const inputClass =
 export function AccountModal({
   mode,
   isOpen,
-  cloudUserEmail,
-  isSigningInGoogle = false,
-  googleAuthError = '',
-  onGoogleSignIn,
-  onGoogleSignOut,
-  cloudAccounts,
+  localAccounts,
   activeUser,
   theme,
   onToggleTheme,
-  onCreateStaffAccount,
-  onSelectAuthenticatedUser,
-  onDeleteStaffAccount,
+  onSignInWithPin,
+  onCreateAccountWithPin,
+  onDeleteAccount,
   onSignOutStaff,
   onClose,
 }: AccountModalProps) {
-  const [tab, setTab] = useState<AuthTab>(() => (cloudAccounts.length > 0 ? 'signin' : 'create'));
+  const [tab, setTab] = useState<AuthTab>(() => (localAccounts.length > 0 ? 'signin' : 'create'));
 
   const [signInName, setSignInName] = useState('');
   const [signInPin, setSignInPin] = useState('');
@@ -77,6 +67,7 @@ export function AccountModal({
   const [createPin, setCreatePin] = useState('');
   const [showCreatePin, setShowCreatePin] = useState(false);
   const [startingNo, setStartingNo] = useState('1');
+  const [importExisting, setImportExisting] = useState(() => hasLegacyWorkspaceData());
 
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -86,12 +77,13 @@ export function AccountModal({
 
   useEffect(() => {
     if (!isOpen && mode === 'modal') return;
-    setTab(cloudAccounts.length > 0 ? 'signin' : 'create');
+    setTab(localAccounts.length > 0 ? 'signin' : 'create');
     setSignInPin('');
     setCreatePin('');
     setError('');
     setConfirmDeleteId(null);
-  }, [isOpen, mode, cloudAccounts.length]);
+    setImportExisting(hasLegacyWorkspaceData() && localAccounts.length === 0);
+  }, [isOpen, mode, localAccounts.length]);
 
   useEffect(() => {
     if (mode !== 'modal' || !isOpen || !onClose) return;
@@ -103,66 +95,6 @@ export function AccountModal({
   }, [mode, isOpen, onClose]);
 
   if (mode === 'modal' && !isOpen) return null;
-
-  // Step 1: Require Google Cloud Sign-In when no Firebase user is authenticated
-  if (!cloudUserEmail) {
-    return (
-      <div className="no-print min-h-screen w-full flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden min-w-0">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-blue-600/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                <Cloud className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate font-display">
-                  Quotation Studio · Cloud Sync
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  Connect Google to sync all quotations across devices
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
-            </button>
-          </div>
-
-          <div className="p-5 space-y-4">
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Sign in once with your Google account so your staff accounts, quotation numbers, saved quotations, clients, and company branding sync automatically to the cloud database.
-            </p>
-
-            {googleAuthError && (
-              <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 px-3 py-2 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{googleAuthError}</span>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={onGoogleSignIn}
-              disabled={isSigningInGoogle}
-              className="w-full min-h-[44px] rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <Cloud className="w-4 h-4" />
-              {isSigningInGoogle ? 'Signing in...' : 'Continue with Google'}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const handleSelectQuickAccount = (acc: UserAccount) => {
     setTab('signin');
@@ -179,36 +111,25 @@ export function AccountModal({
     e.preventDefault();
     if (submitting) return;
     setError('');
+    const cleanName = signInName.trim();
+    const cleanPin = signInPin.trim();
+    if (!cleanName) {
+      setError('Please enter or select your name.');
+      return;
+    }
+    if (!cleanPin) {
+      setError('Please enter your PIN.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const cleanName = signInName.trim();
-      const cleanPin = signInPin.trim();
-      if (!cleanName) {
-        setError('Please enter or select your staff name.');
+      const result = await onSignInWithPin({ name: cleanName, pin: cleanPin });
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
-      if (!cleanPin) {
-        setError('Please enter your PIN.');
-        return;
-      }
-
-      const normalizedTarget = normalizeAccountName(cleanName);
-      const found = cloudAccounts.find(
-        (acc) => normalizeAccountName(acc.name) === normalizedTarget
-      );
-      if (!found) {
-        setError(`No staff profile found for "${cleanName}". Create a new account first.`);
-        return;
-      }
-
-      const candidateHash = await hashPin(cleanPin, found.id);
-      if (candidateHash !== found.pinHash) {
-        setError('Incorrect PIN. Please try again.');
-        return;
-      }
-
       setSignInPin('');
-      onSelectAuthenticatedUser(found, false);
     } finally {
       setSubmitting(false);
     }
@@ -218,67 +139,48 @@ export function AccountModal({
     e.preventDefault();
     if (submitting) return;
     setError('');
+
+    const cleanName = createName.trim().replace(/\s+/g, ' ');
+    const cleanPin = createPin.trim();
+    const cleanStartNo = (startingNo || '1').trim().slice(0, 40) || '1';
+
+    if (cleanName.length < 2) {
+      setError('Please enter a valid name (at least 2 characters).');
+      return;
+    }
+    if (cleanName.length > 80) {
+      setError('Name must be 80 characters or fewer.');
+      return;
+    }
+    if (cleanPin.length < 4) {
+      setError('PIN must be at least 4 digits/characters.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const cleanName = createName.trim().replace(/\s+/g, ' ');
-      const cleanPin = createPin.trim();
-      const cleanStartNo = (startingNo || '1').trim().slice(0, 40) || '1';
-
-      if (cleanName.length < 2) {
-        setError('Please enter a valid name (at least 2 characters).');
-        return;
-      }
-      if (cleanName.length > 80) {
-        setError('Name must be 80 characters or fewer.');
-        return;
-      }
-      if (cleanPin.length < 4) {
-        setError('PIN must be at least 4 digits/characters.');
-        return;
-      }
-
-      const targetNormalized = normalizeAccountName(cleanName);
-      if (cloudAccounts.some((acc) => normalizeAccountName(acc.name) === targetNormalized)) {
-        setError(`An account named "${cleanName}" already exists. Sign in or pick another name.`);
-        return;
-      }
-
-      const id = toSafeFirestoreId(
-        `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-        'usr'
-      );
-      const pinHash = await hashPin(cleanPin, id);
-
-      await onCreateStaffAccount({
-        id,
+      const result = await onCreateAccountWithPin({
         name: cleanName,
-        pinHash,
+        pin: cleanPin,
         startingQuotationNo: cleanStartNo,
+        importExistingData: importExisting,
       });
-
-      const createdUser: UserAccount = {
-        id,
-        name: cleanName,
-        pinHash,
-        startingQuotationNo: cleanStartNo,
-        createdAt: new Date().toISOString(),
-      };
-
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
       setCreateName('');
       setCreatePin('');
       setStartingNo('1');
-      onSelectAuthenticatedUser(createdUser, true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create account.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDeleteAccount = async (userId: string) => {
+  const handleDeleteClick = async (userId: string) => {
     setSubmitting(true);
     try {
-      await onDeleteStaffAccount(userId);
+      await onDeleteAccount(userId);
       setConfirmDeleteId(null);
     } finally {
       setSubmitting(false);
@@ -295,10 +197,10 @@ export function AccountModal({
           </div>
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate font-display">
-              {mode === 'gate' ? 'Select Staff Account' : 'Switch or Manage Accounts'}
+              {mode === 'gate' ? 'Quotation Studio · Sign In' : 'Switch or Manage Accounts'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              {cloudUserEmail}
+              Name &amp; PIN protected workspace
             </p>
           </div>
         </div>
@@ -343,7 +245,7 @@ export function AccountModal({
                   {activeUser.name}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  Cloud-synced workspace
+                  Active workspace
                 </div>
               </div>
             </div>
@@ -373,7 +275,7 @@ export function AccountModal({
             }`}
           >
             <LogIn className="w-3.5 h-3.5" />
-            Sign In ({cloudAccounts.length})
+            Sign In{localAccounts.length > 0 ? ` (${localAccounts.length})` : ''}
           </button>
           <button
             type="button"
@@ -392,14 +294,14 @@ export function AccountModal({
           </button>
         </div>
 
-        {/* Registered Cloud Staff Users Quick Select */}
-        {tab === 'signin' && cloudAccounts.length > 0 && (
+        {/* Registered Staff Users Quick Select */}
+        {tab === 'signin' && localAccounts.length > 0 && (
           <div className="space-y-1.5 min-w-0">
             <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Select a cloud-synced staff account:
+              Select your account:
             </div>
             <div className="space-y-1.5 max-h-40 overflow-y-auto studio-scroll pr-0.5">
-              {cloudAccounts.map((acc) => {
+              {localAccounts.map((acc) => {
                 const isSelected =
                   signInName.trim().toLowerCase() === acc.name.trim().toLowerCase();
                 const isConfirmingDelete = confirmDeleteId === acc.id;
@@ -430,7 +332,7 @@ export function AccountModal({
                         <button
                           type="button"
                           disabled={submitting}
-                          onClick={() => void handleDeleteAccount(acc.id)}
+                          onClick={() => void handleDeleteClick(acc.id)}
                           className="px-2 py-1 rounded bg-red-600 text-[11px] font-semibold text-white hover:bg-red-700 cursor-pointer"
                         >
                           Confirm
@@ -468,7 +370,7 @@ export function AccountModal({
                 htmlFor="auth-signin-name"
                 className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
               >
-                Staff Name
+                Your Name
               </label>
               <input
                 id="auth-signin-name"
@@ -489,7 +391,7 @@ export function AccountModal({
                 htmlFor="auth-signin-pin"
                 className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
               >
-                PIN Code
+                PIN Lock
               </label>
               <div className="relative">
                 <input
@@ -530,7 +432,7 @@ export function AccountModal({
               className="w-full min-h-[42px] rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
-              {submitting ? 'Verifying...' : 'Open My Workspace'}
+              {submitting ? 'Opening Workspace...' : 'Open My Workspace'}
             </button>
           </form>
         )}
@@ -614,6 +516,18 @@ export function AccountModal({
               </div>
             </div>
 
+            {hasLegacyWorkspaceData() && localAccounts.length === 0 && (
+              <label className="flex items-start gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-2.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={importExisting}
+                  onChange={(e) => setImportExisting(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>Import existing quotation &amp; company details into this account</span>
+              </label>
+            )}
+
             {error && (
               <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 px-3 py-2 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -627,25 +541,10 @@ export function AccountModal({
               className="w-full min-h-[42px] rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              {submitting ? 'Saving to Cloud...' : 'Create Account & Start'}
+              {submitting ? 'Creating Account...' : 'Create Account & Start'}
             </button>
           </form>
         )}
-
-        {/* Google Cloud Sign-Out Footer */}
-        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-          <span className="text-slate-500 dark:text-slate-400 truncate">
-            Cloud: {cloudUserEmail}
-          </span>
-          <button
-            type="button"
-            onClick={onGoogleSignOut}
-            className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Switch Google
-          </button>
-        </div>
       </div>
     </div>
   );

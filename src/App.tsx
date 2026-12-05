@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { Unsubscribe } from 'firebase/firestore';
 import {
   AlertCircle,
@@ -21,7 +27,7 @@ import { InvoiceEditor, WizardStep } from './components/InvoiceEditor';
 import { InvoiceSheet } from './components/InvoiceSheet';
 import { DrawerSection, SavedDrawer } from './components/SavedDrawer';
 import { WhatsAppModal } from './components/WhatsAppModal';
-import { auth, googleProvider } from './firebase';
+import { auth } from './firebase';
 import {
   ClientDetails,
   QuotationDocument,
@@ -29,6 +35,19 @@ import {
   SellerProfile,
   UserAccount,
 } from './types/invoice';
+import {
+  authenticateAccount,
+  createAccount,
+  deleteAccount,
+  deriveCloudAuthCredentials,
+  getActiveUser,
+  hashPin,
+  importLegacyWorkspaceToUser,
+  loadAccounts,
+  normalizeAccountName,
+  setActiveUserId,
+  upsertLocalAccount,
+} from './utils/accountStorage';
 import {
   CloudQuotationSummary,
   CloudStaffBundle,
@@ -38,7 +57,8 @@ import {
   deleteStaffProfileInCloud,
   ensureWorkspaceDoc,
   fetchQuotationWithItemsFromCloud,
-  migrateLocalAccountsToCloudIfEmpty,
+  fetchStaffProfiles,
+  migrateSingleLocalAccountToCloudIfEmpty,
   saveClientToCloud,
   saveQuotationWithItemsToCloud,
   subscribeStaffClients,
@@ -82,31 +102,6 @@ type ThemeMode = 'dark' | 'light';
 
 const THEME_STORAGE_KEY = 'zahrat_quotation_theme_v2';
 
-function getActiveCloudStaffKey(uid: string): string {
-  return `zahrat_cloud_${uid}_active_staff_v1`;
-}
-
-function getLocalActiveStaffId(uid: string): string | null {
-  try {
-    const raw = localStorage.getItem(getActiveCloudStaffKey(uid));
-    return raw && raw.trim() ? raw.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-function setLocalActiveStaffId(uid: string, staffId: string | null): void {
-  try {
-    if (staffId) {
-      localStorage.setItem(getActiveCloudStaffKey(uid), staffId);
-    } else {
-      localStorage.removeItem(getActiveCloudStaffKey(uid));
-    }
-  } catch {
-    // Ignore storage error
-  }
-}
-
 function buildSellerSyncSignature(seller: SellerProfile): string {
   const { customLogoDataUrl: _ignoredLogo, ...rest } = seller;
   return JSON.stringify(rest);
@@ -135,6 +130,27 @@ function hasMeaningfulQuotationContent(doc: QuotationDocument): boolean {
   );
 }
 
+function loadLocalBundleForUser(user: UserAccount): CloudStaffBundle {
+  return {
+    account: user,
+    nextQuotationNo: loadNextQuotationNumber(user.id, user.startingQuotationNo || '1'),
+    autoDailyDate: loadAutoDailyDateSetting(user.id),
+    autoIncrement: loadAutoIncrementSetting(user.id),
+    activeQuotationId: '',
+    lastWhatsappPhone: '',
+    seller: loadSellerProfile(user.id),
+    updatedAtIso: new Date().toISOString(),
+  };
+}
+
+function isProviderUnavailableError(code: string): boolean {
+  return (
+    code === 'auth/operation-not-allowed' ||
+    code === 'auth/admin-restricted-operation' ||
+    code === 'auth/network-request-failed'
+  );
+}
+
 interface ToastState {
   type: 'success' | 'error';
   message: string;
@@ -150,13 +166,12 @@ export default function App() {
     }
   });
 
-  // Firebase Auth & Cloud Workspace State
+  // Auth & Workspace State
   const [authReady, setAuthReady] = useState(false);
   const [cloudUser, setCloudUser] = useState<User | null>(null);
-  const [isSigningInGoogle, setIsSigningInGoogle] = useState(false);
-  const [googleAuthError, setGoogleAuthError] = useState('');
   const [isBootstrappingCloud, setIsBootstrappingCloud] = useState(false);
   const [cloudStaffBundles, setCloudStaffBundles] = useState<CloudStaffBundle[]>([]);
+  const [localAccounts, setLocalAccounts] = useState<UserAccount[]>(() => loadAccounts());
 
   // Active Staff Workspace State
   const [activeUser, setActiveUser] = useState<UserAccount | null>(null);
@@ -198,6 +213,7 @@ export default function App() {
   const previewViewportRef = useRef<HTMLDivElement | null>(null);
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
   const hasEditedCurrentDocRef = useRef<boolean>(false);
+  const manualAuthInProgressRef = useRef<boolean>(false);
   const lastSyncedQuotationSigRef = useRef<string>('');
   const lastSyncedSellerSigRef = useRef<string>('');
   const sellerSyncTimerRef = useRef<number | null>(null);
@@ -221,6 +237,9 @@ export default function App() {
 
   const cloudStaffBundlesRef = useRef<CloudStaffBundle[]>(cloudStaffBundles);
   cloudStaffBundlesRef.current = cloudStaffBundles;
+
+  const autoDailyDateRef = useRef<boolean>(autoDailyDate);
+  autoDailyDateRef.current = autoDailyDate;
 
   const cloudQuotationSummariesRef = useRef<CloudQuotationSummary[]>([]);
 
@@ -250,7 +269,6 @@ export default function App() {
   }, [theme]);
 
   const hydrateStaffWorkspace = (
-    ownerUid: string,
     bundle: CloudStaffBundle,
     options?: {
       initialQuotation?: QuotationDocument;
@@ -298,11 +316,14 @@ export default function App() {
       ? buildQuotationSyncSignature(options.initialQuotation)
       : '';
 
+    upsertLocalAccount(user);
+    setLocalAccounts(loadAccounts());
+    setActiveUserId(user.id);
+
     saveSellerProfile(user.id, mergedSeller);
     saveNextQuotationNumber(user.id, bundle.nextQuotationNo);
     saveAutoDailyDateSetting(user.id, bundle.autoDailyDate);
     saveAutoIncrementSetting(user.id, bundle.autoIncrement);
-    setLocalActiveStaffId(ownerUid, user.id);
 
     setActiveUser(user);
     setWorkspaceUserId(user.id);
@@ -320,13 +341,13 @@ export default function App() {
     if (!options?.silent) {
       showToast(
         options?.isNewAccount
-          ? `Cloud account created for ${user.name} · Starting at #${bundle.nextQuotationNo}`
+          ? `Account created for ${user.name} · Starting at #${bundle.nextQuotationNo}`
           : `Welcome back, ${user.name}`
       );
     }
   };
 
-  // Firebase Auth listener + Workspace Initialization + Staff Profiles real-time listener
+  // Restore Firebase Cloud session OR local Name+PIN session seamlessly on load
   useEffect(() => {
     let isMounted = true;
     let unsubscribeProfiles: Unsubscribe | null = null;
@@ -342,22 +363,37 @@ export default function App() {
       if (!user) {
         setCloudUser(null);
         setCloudStaffBundles([]);
-        setActiveUser(null);
-        setWorkspaceUserId(null);
-        setAccountModalOpen(false);
         setIsBootstrappingCloud(false);
+
+        if (!manualAuthInProgressRef.current && !activeUserRef.current) {
+          const localActive = getActiveUser();
+          if (localActive) {
+            hydrateStaffWorkspace(loadLocalBundleForUser(localActive), { silent: true });
+          }
+        }
         setAuthReady(true);
         return;
       }
 
       setCloudUser(user);
-      setGoogleAuthError('');
-      setIsBootstrappingCloud(true);
       setAuthReady(true);
 
+      if (manualAuthInProgressRef.current) {
+        unsubscribeProfiles = subscribeStaffProfiles(
+          user.uid,
+          (staffId) => loadSellerProfile(staffId).customLogoDataUrl ?? null,
+          (bundles) => {
+            if (!isMounted) return;
+            setCloudStaffBundles(bundles);
+            setIsBootstrappingCloud(false);
+          }
+        );
+        return;
+      }
+
+      setIsBootstrappingCloud(true);
       try {
         await ensureWorkspaceDoc(user);
-        await migrateLocalAccountsToCloudIfEmpty(user.uid);
         if (!isMounted || auth.currentUser?.uid !== user.uid) return;
 
         unsubscribeProfiles = subscribeStaffProfiles(
@@ -369,24 +405,15 @@ export default function App() {
             setIsBootstrappingCloud(false);
 
             const currentActive = activeUserRef.current;
-            if (!currentActive) {
-              const savedStaffId = getLocalActiveStaffId(user.uid);
-              if (savedStaffId) {
-                const matched = bundles.find((b) => b.account.id === savedStaffId);
-                if (matched) {
-                  hydrateStaffWorkspace(user.uid, matched, { silent: true });
-                } else {
-                  setLocalActiveStaffId(user.uid, null);
-                }
-              }
-            } else {
+            if (!currentActive && bundles.length > 0) {
+              const localMatch = getActiveUser();
+              const matched =
+                (localMatch && bundles.find((b) => b.account.id === localMatch.id)) ||
+                bundles[0];
+              hydrateStaffWorkspace(matched, { silent: true });
+            } else if (currentActive) {
               const matched = bundles.find((b) => b.account.id === currentActive.id);
               if (!matched) {
-                setLocalActiveStaffId(user.uid, null);
-                setActiveUser(null);
-                setWorkspaceUserId(null);
-                setDrawerOpen(false);
-                setAccountModalOpen(false);
                 return;
               }
 
@@ -411,11 +438,13 @@ export default function App() {
             }
           }
         );
-      } catch (err) {
+      } catch {
         if (!isMounted) return;
         setIsBootstrappingCloud(false);
-        const msg = err instanceof Error ? err.message : 'Failed to connect cloud database.';
-        showToast(msg.length > 90 ? 'Cloud connection failed. Please try again.' : msg, 'error');
+        const localActive = getActiveUser();
+        if (localActive && !activeUserRef.current) {
+          hydrateStaffWorkspace(loadLocalBundleForUser(localActive), { silent: true });
+        }
       }
     });
 
@@ -428,7 +457,7 @@ export default function App() {
     };
   }, []);
 
-  // Subscribe to Active Staff's Cloud Clients & Cloud Quotations
+  // Subscribe to Active Staff's Cloud Clients & Cloud Quotations when Firebase Auth is active
   useEffect(() => {
     if (!cloudUser || !activeUser || workspaceUserId !== activeUser.id) return;
 
@@ -460,9 +489,13 @@ export default function App() {
         const cachedDoc = prevMap.get(sum.id);
         const sameAsLive =
           currentLiveSafeId === sum.id && currentLiveDoc.items.length > 0;
+        const cachedIsFresh =
+          cachedDoc &&
+          cachedDoc.items.length > 0 &&
+          cachedDoc.updatedAt === sum.updatedAt;
         const preservedItems = sameAsLive
           ? currentLiveDoc.items
-          : cachedDoc && cachedDoc.items.length > 0
+          : cachedIsFresh
             ? cachedDoc.items
             : [];
 
@@ -483,7 +516,6 @@ export default function App() {
       setSavedQuotations(mergedDocs);
       saveQuotationsList(staffId, mergedDocs);
 
-      // Hydrate active quotation from cloud when opening on a new browser or when remote has a newer edit
       if (
         initialRemoteDraftCheckedStaffRef.current !== staffId &&
         summaries.length > 0 &&
@@ -512,7 +544,8 @@ export default function App() {
             );
             if (isCancelled || hasEditedCurrentDocRef.current) return;
 
-            const finalDoc: QuotationDocument = bundle?.autoDailyDate
+            const shouldAutoDate = bundle ? bundle.autoDailyDate : autoDailyDateRef.current;
+            const finalDoc: QuotationDocument = shouldAutoDate
               ? {
                   ...fullDoc,
                   meta: {
@@ -569,9 +602,9 @@ export default function App() {
     };
   }, [activeUser, workspaceUserId, quotation]);
 
-  // Debounced auto-save to Local History + Cloud Firestore (skipping no-op writes)
+  // Debounced auto-save to Local History + Cloud Firestore (when cloud session active)
   useEffect(() => {
-    if (!cloudUser || !activeUser || workspaceUserId !== activeUser.id) return;
+    if (!activeUser || workspaceUserId !== activeUser.id) return;
     const isAlreadySaved = savedQuotationsRef.current.some(
       (item) => toSafeFirestoreId(item.id, 'qt') === toSafeFirestoreId(quotation.id, 'qt')
     );
@@ -581,7 +614,7 @@ export default function App() {
     const currentSig = buildQuotationSyncSignature(quotation);
     if (currentSig === lastSyncedQuotationSigRef.current) return;
 
-    const ownerUid = cloudUser.uid;
+    const ownerUid = cloudUser?.uid ?? null;
     const staffId = activeUser.id;
     const docSnapshot = quotation;
 
@@ -614,20 +647,22 @@ export default function App() {
       });
 
       lastSyncedQuotationSigRef.current = currentSig;
-      void saveQuotationWithItemsToCloud(ownerUid, staffId, stampedDoc).catch(() => {
-        lastSyncedQuotationSigRef.current = '';
-      });
-
-      const safeQtId = toSafeFirestoreId(stampedDoc.id, 'qt');
-      const bundle = cloudStaffBundlesRef.current.find((b) => b.account.id === staffId);
-      if (!bundle || bundle.activeQuotationId !== safeQtId) {
-        void updateStaffProfileSettingsInCloud(ownerUid, staffId, {
-          activeQuotationId: safeQtId,
-        }).catch(() => {
-          // Non-blocking pointer sync
+      if (ownerUid) {
+        void saveQuotationWithItemsToCloud(ownerUid, staffId, stampedDoc).catch(() => {
+          lastSyncedQuotationSigRef.current = '';
         });
+
+        const safeQtId = toSafeFirestoreId(stampedDoc.id, 'qt');
+        const bundle = cloudStaffBundlesRef.current.find((b) => b.account.id === staffId);
+        if (!bundle || bundle.activeQuotationId !== safeQtId) {
+          void updateStaffProfileSettingsInCloud(ownerUid, staffId, {
+            activeQuotationId: safeQtId,
+          }).catch(() => {
+            // Non-blocking pointer sync
+          });
+        }
       }
-    }, 1350);
+    }, 1100);
 
     return () => window.clearTimeout(timer);
   }, [cloudUser, activeUser, workspaceUserId, quotation]);
@@ -726,87 +761,63 @@ export default function App() {
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    if (isSigningInGoogle) return;
-    setIsSigningInGoogle(true);
-    setGoogleAuthError('');
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        setGoogleAuthError(
-          err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.'
-        );
-      }
-    } finally {
-      setIsSigningInGoogle(false);
-    }
-  };
-
-  const handleGoogleSignOut = async () => {
-    flushPendingWorkspaceSync();
-    const user = cloudUserRef.current;
-    if (user) {
-      setLocalActiveStaffId(user.uid, null);
-    }
-    hasEditedCurrentDocRef.current = false;
-    setActiveUser(null);
-    setWorkspaceUserId(null);
-    setAccountModalOpen(false);
-    setDrawerOpen(false);
-    try {
-      await signOut(auth);
-    } catch {
-      showToast('Could not sign out cleanly. Please refresh.', 'error');
-    }
-  };
-
-  const handleCreateStaffAccount = async (params: {
-    id: string;
-    name: string;
-    pinHash: string;
-    startingQuotationNo: string;
-  }) => {
-    const user = cloudUserRef.current;
-    if (!user) {
-      throw new Error('Please sign in with Google first.');
-    }
-
-    const newAccount: UserAccount = {
-      id: params.id,
-      name: params.name,
-      pinHash: params.pinHash,
-      startingQuotationNo: params.startingQuotationNo,
-      createdAt: new Date().toISOString(),
-    };
-
-    const initialSample = createSampleQuotation(
-      DEFAULT_SELLER_PROFILE,
-      params.startingQuotationNo
+  const bootstrapCloudAccountWorkspace = async (
+    fbUser: User,
+    account: UserAccount,
+    isNewAccount: boolean,
+    initialQuotation?: QuotationDocument
+  ) => {
+    await ensureWorkspaceDoc(fbUser);
+    const existingProfiles = await fetchStaffProfiles(
+      fbUser.uid,
+      (staffId) => loadSellerProfile(staffId).customLogoDataUrl ?? null
     );
-    const safeSampleId = toSafeFirestoreId(initialSample.id, 'qt');
 
-    await createStaffProfileInCloud(user.uid, newAccount, {
-      nextQuotationNo: params.startingQuotationNo,
+    if (existingProfiles.length > 0) {
+      const targetBundle = existingProfiles[0];
+      setCloudStaffBundles(existingProfiles);
+      hydrateStaffWorkspace(targetBundle, { isNewAccount });
+      return;
+    }
+
+    const hasExistingLocalWork =
+      !isNewAccount ||
+      loadActiveDraft(account.id) !== null ||
+      loadSavedQuotations(account.id).length > 0;
+
+    if (hasExistingLocalWork) {
+      const migrated = await migrateSingleLocalAccountToCloudIfEmpty(fbUser.uid, account);
+      if (migrated) {
+        setCloudStaffBundles([migrated]);
+        hydrateStaffWorkspace(migrated, { isNewAccount });
+        return;
+      }
+    }
+
+    const sampleDoc =
+      initialQuotation ||
+      createSampleQuotation(DEFAULT_SELLER_PROFILE, account.startingQuotationNo || '1');
+    const safeSampleId = toSafeFirestoreId(sampleDoc.id, 'qt');
+
+    await createStaffProfileInCloud(fbUser.uid, account, {
+      nextQuotationNo: account.startingQuotationNo || '1',
       autoDailyDate: true,
       autoIncrement: true,
       activeQuotationId: safeSampleId,
       seller: DEFAULT_SELLER_PROFILE,
     });
-
     await Promise.all(
-      DEFAULT_CLIENTS.map((preset) => saveClientToCloud(user.uid, newAccount.id, preset))
+      DEFAULT_CLIENTS.map((preset) => saveClientToCloud(fbUser.uid, account.id, preset))
     );
-    await saveQuotationWithItemsToCloud(user.uid, newAccount.id, initialSample);
+    await saveQuotationWithItemsToCloud(fbUser.uid, account.id, sampleDoc);
 
-    saveClientsList(newAccount.id, DEFAULT_CLIENTS);
-    saveQuotationsList(newAccount.id, [initialSample]);
-    saveActiveDraft(newAccount.id, initialSample);
+    saveClientsList(account.id, DEFAULT_CLIENTS);
+    saveQuotationsList(account.id, [sampleDoc]);
+    saveActiveDraft(account.id, sampleDoc);
 
-    const syntheticBundle: CloudStaffBundle = {
-      account: newAccount,
-      nextQuotationNo: params.startingQuotationNo,
+    const createdBundle: CloudStaffBundle = {
+      account,
+      nextQuotationNo: account.startingQuotationNo || '1',
       autoDailyDate: true,
       autoIncrement: true,
       activeQuotationId: safeSampleId,
@@ -814,64 +825,218 @@ export default function App() {
       seller: DEFAULT_SELLER_PROFILE,
       updatedAtIso: new Date().toISOString(),
     };
-
-    setCloudStaffBundles((prev) =>
-      prev.some((b) => b.account.id === newAccount.id) ? prev : [...prev, syntheticBundle]
-    );
-  };
-
-  const handleSelectAuthenticatedUser = (user: UserAccount, isNewAccount: boolean) => {
-    const owner = cloudUserRef.current;
-    if (!owner) return;
-
-    flushPendingWorkspaceSync();
-    const matchedBundle = cloudStaffBundlesRef.current.find((b) => b.account.id === user.id);
-
-    const fallbackBundle: CloudStaffBundle = matchedBundle || {
-      account: user,
-      nextQuotationNo: loadNextQuotationNumber(user.id, user.startingQuotationNo || '1'),
-      autoDailyDate: loadAutoDailyDateSetting(user.id),
-      autoIncrement: loadAutoIncrementSetting(user.id),
-      activeQuotationId: '',
-      lastWhatsappPhone: '',
-      seller: loadSellerProfile(user.id),
-      updatedAtIso: new Date().toISOString(),
-    };
-
-    hydrateStaffWorkspace(owner.uid, fallbackBundle, {
+    setCloudStaffBundles([createdBundle]);
+    hydrateStaffWorkspace(createdBundle, {
+      initialQuotation: sampleDoc,
       isNewAccount,
     });
   };
 
-  const handleDeleteStaffAccount = async (userId: string) => {
-    const owner = cloudUserRef.current;
-    if (!owner) return;
+  const handleCreateAccountWithPin = async (params: {
+    name: string;
+    pin: string;
+    startingQuotationNo: string;
+    importExistingData: boolean;
+  }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    flushPendingWorkspaceSync();
+    manualAuthInProgressRef.current = true;
+
     try {
-      await deleteStaffProfileInCloud(owner.uid, userId);
-      if (activeUserRef.current?.id === userId) {
-        setLocalActiveStaffId(owner.uid, null);
-        setActiveUser(null);
-        setWorkspaceUserId(null);
-        setAccountModalOpen(false);
-        setDrawerOpen(false);
+      const { email, password } = await deriveCloudAuthCredentials(params.name, params.pin);
+
+      try {
+        if (auth.currentUser) {
+          await signOut(auth);
+        }
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        const staffId = toSafeFirestoreId(`usr_${cred.user.uid.slice(0, 20)}`, 'usr');
+        const pinHash = await hashPin(params.pin, staffId);
+
+        if (params.importExistingData) {
+          importLegacyWorkspaceToUser(staffId);
+        } else {
+          saveNextQuotationNumber(staffId, params.startingQuotationNo);
+        }
+
+        const newAccount: UserAccount = {
+          id: staffId,
+          name: params.name,
+          pinHash,
+          startingQuotationNo: params.startingQuotationNo,
+          createdAt: new Date().toISOString(),
+        };
+
+        const sampleDoc = createSampleQuotation(
+          params.importExistingData ? loadSellerProfile(staffId) : DEFAULT_SELLER_PROFILE,
+          params.startingQuotationNo
+        );
+
+        await bootstrapCloudAccountWorkspace(cred.user, newAccount, true, sampleDoc);
+        return { ok: true };
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/email-already-in-use') {
+          return {
+            ok: false,
+            error: `An account named "${params.name}" already exists. Switch to Sign In and enter your PIN.`,
+          };
+        }
+
+        if (!isProviderUnavailableError(code)) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Could not create account.',
+          };
+        }
+
+        // Seamless local fallback when Email/Password provider isn't enabled or offline
+        const localRes = await createAccount({
+          name: params.name,
+          pin: params.pin,
+          startingQuotationNo: params.startingQuotationNo,
+          importExistingData: params.importExistingData,
+        });
+        if (!localRes.ok) {
+          return localRes;
+        }
+        setLocalAccounts(loadAccounts());
+        hydrateStaffWorkspace(loadLocalBundleForUser(localRes.user), { isNewAccount: true });
+        return { ok: true };
       }
-      showToast('Removed staff account from cloud');
-    } catch {
-      showToast('Could not delete staff account. Please try again.', 'error');
+    } finally {
+      manualAuthInProgressRef.current = false;
     }
+  };
+
+  const handleSignInWithPin = async (params: {
+    name: string;
+    pin: string;
+  }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    flushPendingWorkspaceSync();
+    manualAuthInProgressRef.current = true;
+
+    try {
+      const normalizedTarget = normalizeAccountName(params.name);
+      const localMatch = loadAccounts().find(
+        (acc) => normalizeAccountName(acc.name) === normalizedTarget
+      );
+
+      const { email, password } = await deriveCloudAuthCredentials(params.name, params.pin);
+
+      try {
+        if (auth.currentUser) {
+          await signOut(auth);
+        }
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        const fallbackId =
+          localMatch?.id || toSafeFirestoreId(`usr_${cred.user.uid.slice(0, 20)}`, 'usr');
+        const pinHash = await hashPin(params.pin, fallbackId);
+
+        const account: UserAccount = localMatch || {
+          id: fallbackId,
+          name: params.name.trim(),
+          pinHash,
+          startingQuotationNo: '1',
+          createdAt: new Date().toISOString(),
+        };
+
+        await bootstrapCloudAccountWorkspace(cred.user, account, false);
+        return { ok: true };
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+
+        if (isProviderUnavailableError(code)) {
+          const localRes = await authenticateAccount(params.name, params.pin);
+          if (!localRes.ok) {
+            return localRes;
+          }
+          setLocalAccounts(loadAccounts());
+          hydrateStaffWorkspace(loadLocalBundleForUser(localRes.user), { isNewAccount: false });
+          return { ok: true };
+        }
+
+        // If user created this account locally first, transparently upgrade it to cloud if local PIN matches
+        if (
+          localMatch &&
+          (code === 'auth/invalid-credential' ||
+            code === 'auth/user-not-found' ||
+            code === 'auth/wrong-password')
+        ) {
+          const candidateHash = await hashPin(params.pin, localMatch.id);
+          if (candidateHash === localMatch.pinHash) {
+            try {
+              const created = await createUserWithEmailAndPassword(auth, email, password);
+              await bootstrapCloudAccountWorkspace(created.user, localMatch, false);
+              return { ok: true };
+            } catch (upgradeErr) {
+              const upgradeCode = (upgradeErr as { code?: string })?.code || '';
+              if (isProviderUnavailableError(upgradeCode)) {
+                setActiveUserId(localMatch.id);
+                hydrateStaffWorkspace(loadLocalBundleForUser(localMatch), { isNewAccount: false });
+                return { ok: true };
+              }
+              return { ok: false, error: 'Incorrect PIN. Please try again.' };
+            }
+          }
+          return { ok: false, error: 'Incorrect PIN. Please try again.' };
+        }
+
+        if (
+          code === 'auth/invalid-credential' ||
+          code === 'auth/user-not-found' ||
+          code === 'auth/wrong-password'
+        ) {
+          return {
+            ok: false,
+            error: localMatch
+              ? 'Incorrect PIN. Please try again.'
+              : 'Incorrect name or PIN. Please check or create a new account.',
+          };
+        }
+
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Sign-in failed. Please try again.',
+        };
+      }
+    } finally {
+      manualAuthInProgressRef.current = false;
+    }
+  };
+
+  const handleDeleteAccount = async (userId: string) => {
+    const isDeletingActive = activeUserRef.current?.id === userId;
+    const currentCloudUser = cloudUserRef.current;
+
+    deleteAccount(userId);
+    setLocalAccounts(loadAccounts());
+
+    if (isDeletingActive) {
+      if (currentCloudUser) {
+        try {
+          await deleteStaffProfileInCloud(currentCloudUser.uid, userId);
+        } catch {
+          // Best-effort cloud profile removal
+        }
+      }
+      handleSignOutStaff();
+    }
+    showToast('Removed account');
   };
 
   const handleSignOutStaff = () => {
     flushPendingWorkspaceSync();
-    const owner = cloudUserRef.current;
-    if (owner) {
-      setLocalActiveStaffId(owner.uid, null);
-    }
+    setActiveUserId(null);
     hasEditedCurrentDocRef.current = false;
     setActiveUser(null);
     setWorkspaceUserId(null);
     setAccountModalOpen(false);
     setDrawerOpen(false);
+    if (auth.currentUser) {
+      void signOut(auth).catch(() => {
+        // Ignore signOut error
+      });
+    }
   };
 
   const effectiveScale = zoomMode === 'fit' ? fitScale : parseFloat(zoomMode);
@@ -906,7 +1071,7 @@ export default function App() {
       void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
         autoDailyDate: enabled,
       }).catch(() => {
-        showToast('Cloud setting sync failed', 'error');
+        // Non-blocking
       });
     }
   };
@@ -919,7 +1084,7 @@ export default function App() {
       void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
         autoIncrement: enabled,
       }).catch(() => {
-        showToast('Cloud setting sync failed', 'error');
+        // Non-blocking
       });
     }
   };
@@ -958,7 +1123,6 @@ export default function App() {
     if (cloudUser) {
       void saveQuotationWithItemsToCloud(cloudUser.uid, activeUser.id, stampedDoc).catch(() => {
         lastSyncedQuotationSigRef.current = '';
-        showToast('Saved locally — cloud sync will retry shortly', 'error');
       });
       void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
         activeQuotationId: targetSafeId,
@@ -981,7 +1145,6 @@ export default function App() {
         currentNo
       );
 
-      // Save exported snapshot to history + cloud before advancing counter
       upsertSavedQuotation(quotation);
 
       if (autoIncrement) {
@@ -1088,7 +1251,7 @@ export default function App() {
 
   const handleSaveCurrentQuotation = () => {
     upsertSavedQuotation(quotation);
-    showToast(`Saved Quotation #${quotation.meta.quotationNo || 'Draft'} to cloud`);
+    showToast(`Saved Quotation #${quotation.meta.quotationNo || 'Draft'}`);
   };
 
   const resolveFullQuotationDoc = async (doc: QuotationDocument): Promise<QuotationDocument> => {
@@ -1135,7 +1298,7 @@ export default function App() {
       }
       showToast(`Loaded Quotation #${fullDoc.meta.quotationNo}`);
     } catch {
-      showToast('Could not load quotation items from cloud.', 'error');
+      showToast('Could not load quotation items.', 'error');
     }
   };
 
@@ -1175,7 +1338,7 @@ export default function App() {
       goToStep(1);
       showToast(`Created Quotation #${bumpedNo}`);
     } catch {
-      showToast('Could not duplicate quotation from cloud.', 'error');
+      showToast('Could not duplicate quotation.', 'error');
     }
   };
 
@@ -1189,7 +1352,7 @@ export default function App() {
     });
     if (cloudUser) {
       void deleteQuotationWithItemsFromCloud(cloudUser.uid, activeUser.id, id).catch(() => {
-        showToast('Could not delete quotation from cloud', 'error');
+        // Non-blocking
       });
     }
     showToast('Removed saved quotation');
@@ -1273,7 +1436,7 @@ export default function App() {
     });
     if (cloudUser && savedEntry) {
       void saveClientToCloud(cloudUser.uid, activeUser.id, savedEntry).catch(() => {
-        showToast('Client saved locally — cloud sync failed', 'error');
+        // Non-blocking
       });
     }
     showToast(`Saved client "${client.name}"`);
@@ -1299,7 +1462,7 @@ export default function App() {
     });
     if (cloudUser) {
       void deleteClientFromCloud(cloudUser.uid, activeUser.id, id).catch(() => {
-        showToast('Could not remove client from cloud', 'error');
+        // Non-blocking
       });
     }
     showToast('Removed saved client');
@@ -1343,7 +1506,6 @@ export default function App() {
       void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, { seller }).catch(
         () => {
           lastSyncedSellerSigRef.current = '';
-          showToast('Saved locally — cloud sync failed', 'error');
         }
       );
     }
@@ -1392,7 +1554,6 @@ export default function App() {
     }, 800);
   };
 
-  const cloudAccounts = cloudStaffBundles.map((b) => b.account);
   const activeBundle = activeUser
     ? cloudStaffBundles.find((b) => b.account.id === activeUser.id)
     : undefined;
@@ -1406,10 +1567,10 @@ export default function App() {
               <Cloud className="w-4 h-4" />
             </div>
             <div className="space-y-0.5">
-              <div className="text-sm font-bold font-display">Connecting Cloud Workspace</div>
+              <div className="text-sm font-bold font-display">Loading Workspace</div>
               <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Syncing staff profiles &amp; quotations...</span>
+                <span>Restoring your quotations...</span>
               </div>
             </div>
           </div>
@@ -1418,24 +1579,19 @@ export default function App() {
     );
   }
 
-  if (!cloudUser || !activeUser) {
+  if (!activeUser) {
     return (
       <MotionConfig reducedMotion="user">
         <AccountModal
           mode="gate"
           isOpen
-          cloudUserEmail={cloudUser?.email || cloudUser?.displayName || null}
-          isSigningInGoogle={isSigningInGoogle}
-          googleAuthError={googleAuthError}
-          onGoogleSignIn={() => void handleGoogleSignIn()}
-          onGoogleSignOut={() => void handleGoogleSignOut()}
-          cloudAccounts={cloudAccounts}
+          localAccounts={localAccounts}
           activeUser={null}
           theme={theme}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          onCreateStaffAccount={handleCreateStaffAccount}
-          onSelectAuthenticatedUser={handleSelectAuthenticatedUser}
-          onDeleteStaffAccount={handleDeleteStaffAccount}
+          onSignInWithPin={handleSignInWithPin}
+          onCreateAccountWithPin={handleCreateAccountWithPin}
+          onDeleteAccount={handleDeleteAccount}
           onSignOutStaff={handleSignOutStaff}
         />
       </MotionConfig>
@@ -1768,18 +1924,13 @@ export default function App() {
         <AccountModal
           mode="modal"
           isOpen={accountModalOpen}
-          cloudUserEmail={cloudUser.email || cloudUser.displayName || null}
-          isSigningInGoogle={isSigningInGoogle}
-          googleAuthError={googleAuthError}
-          onGoogleSignIn={() => void handleGoogleSignIn()}
-          onGoogleSignOut={() => void handleGoogleSignOut()}
-          cloudAccounts={cloudAccounts}
+          localAccounts={localAccounts}
           activeUser={activeUser}
           theme={theme}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          onCreateStaffAccount={handleCreateStaffAccount}
-          onSelectAuthenticatedUser={handleSelectAuthenticatedUser}
-          onDeleteStaffAccount={handleDeleteStaffAccount}
+          onSignInWithPin={handleSignInWithPin}
+          onCreateAccountWithPin={handleCreateAccountWithPin}
+          onDeleteAccount={handleDeleteAccount}
           onSignOutStaff={handleSignOutStaff}
           onClose={() => setAccountModalOpen(false)}
         />

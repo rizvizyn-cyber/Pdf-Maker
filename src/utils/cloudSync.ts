@@ -25,7 +25,6 @@ import {
   SellerProfile,
   UserAccount,
 } from '../types/invoice';
-import { loadAccounts } from './accountStorage';
 import {
   calculateQuotation,
   DEFAULT_CLIENTS,
@@ -676,46 +675,56 @@ export async function deleteQuotationWithItemsFromCloud(
   }
 }
 
-export async function migrateLocalAccountsToCloudIfEmpty(ownerUid: string): Promise<void> {
+export async function migrateSingleLocalAccountToCloudIfEmpty(
+  ownerUid: string,
+  localAcc: UserAccount
+): Promise<CloudStaffBundle | null> {
   const existingCloudStaff = await fetchStaffProfiles(ownerUid, () => null);
-  if (existingCloudStaff.length > 0) return;
-
-  const localAccounts = loadAccounts();
-  if (localAccounts.length === 0) return;
-
-  for (const acc of localAccounts.slice(0, 10)) {
-    const seller = loadSellerProfile(acc.id);
-    const nextNo = loadNextQuotationNumber(acc.id, acc.startingQuotationNo || '1');
-    const autoDailyDate = loadAutoDailyDateSetting(acc.id);
-    const autoIncrement = loadAutoIncrementSetting(acc.id);
-    const activeDraft = loadActiveDraft(acc.id);
-    const savedQuotations = loadSavedQuotations(acc.id);
-    const savedClients = loadSavedClients(acc.id);
-
-    await createStaffProfileInCloud(ownerUid, acc, {
-      nextQuotationNo: nextNo,
-      autoDailyDate,
-      autoIncrement,
-      activeQuotationId: activeDraft ? toSafeFirestoreId(activeDraft.id, 'qt') : '',
-      seller,
-    });
-
-    const clientsToMigrate =
-      savedClients.length > 0 ? savedClients : DEFAULT_CLIENTS;
-    for (const preset of clientsToMigrate.slice(0, 30)) {
-      await saveClientToCloud(ownerUid, acc.id, preset);
-    }
-
-    const mergedDocs = new Map<string, QuotationDocument>();
-    for (const qDoc of savedQuotations.slice(0, 20)) {
-      mergedDocs.set(qDoc.id, qDoc);
-    }
-    if (activeDraft) {
-      mergedDocs.set(activeDraft.id, activeDraft);
-    }
-
-    for (const qDoc of mergedDocs.values()) {
-      await saveQuotationWithItemsToCloud(ownerUid, acc.id, qDoc);
-    }
+  if (existingCloudStaff.length > 0) {
+    return existingCloudStaff[0];
   }
+
+  const seller = loadSellerProfile(localAcc.id);
+  const nextNo = loadNextQuotationNumber(localAcc.id, localAcc.startingQuotationNo || '1');
+  const autoDailyDate = loadAutoDailyDateSetting(localAcc.id);
+  const autoIncrement = loadAutoIncrementSetting(localAcc.id);
+  const activeDraft = loadActiveDraft(localAcc.id);
+  const savedQuotations = loadSavedQuotations(localAcc.id);
+  const savedClients = loadSavedClients(localAcc.id);
+
+  await createStaffProfileInCloud(ownerUid, localAcc, {
+    nextQuotationNo: nextNo,
+    autoDailyDate,
+    autoIncrement,
+    activeQuotationId: activeDraft ? toSafeFirestoreId(activeDraft.id, 'qt') : '',
+    seller,
+  });
+
+  const clientsToMigrate = savedClients.length > 0 ? savedClients : DEFAULT_CLIENTS;
+  for (const preset of clientsToMigrate.slice(0, 30)) {
+    await saveClientToCloud(ownerUid, localAcc.id, preset);
+  }
+
+  const mergedDocs = new Map<string, QuotationDocument>();
+  for (const qDoc of savedQuotations.slice(0, 20)) {
+    mergedDocs.set(qDoc.id, qDoc);
+  }
+  if (activeDraft) {
+    mergedDocs.set(activeDraft.id, activeDraft);
+  }
+
+  for (const qDoc of mergedDocs.values()) {
+    await saveQuotationWithItemsToCloud(ownerUid, localAcc.id, qDoc);
+  }
+
+  return {
+    account: localAcc,
+    nextQuotationNo: nextNo,
+    autoDailyDate,
+    autoIncrement,
+    activeQuotationId: activeDraft ? toSafeFirestoreId(activeDraft.id, 'qt') : '',
+    lastWhatsappPhone: '',
+    seller,
+    updatedAtIso: new Date().toISOString(),
+  };
 }

@@ -66,6 +66,35 @@ function saveAccounts(accounts: UserAccount[]): void {
   }
 }
 
+export function upsertLocalAccount(account: UserAccount): void {
+  const existing = loadAccounts();
+  const norm = normalizeAccountName(account.name);
+  const idx = existing.findIndex(
+    (acc) => acc.id === account.id || normalizeAccountName(acc.name) === norm
+  );
+  const next =
+    idx >= 0
+      ? existing.map((acc, i) => (i === idx ? account : acc))
+      : [...existing, account];
+  saveAccounts(next);
+}
+
+export async function deriveCloudAuthCredentials(
+  name: string,
+  pin: string
+): Promise<{ email: string; password: string; normalizedName: string }> {
+  const normalizedName = normalizeAccountName(name);
+  const asciiSlug =
+    normalizedName
+      .replace(/[^a-z0-9]+/g, '.')
+      .replace(/^\.+|\.+$/g, '')
+      .slice(0, 24) || 'staff';
+  const nameDigest = (await hashPin(normalizedName, 'zahrat-name-slug-v1')).slice(0, 8);
+  const email = `${asciiSlug}.${nameDigest}@zahratalnouf.app`;
+  const password = await hashPin(pin.trim(), `zahrat-fb-auth-v1:${normalizedName}`);
+  return { email, password, normalizedName };
+}
+
 export function getActiveUserId(): string | null {
   try {
     const raw = localStorage.getItem(ACTIVE_USER_ID_KEY);

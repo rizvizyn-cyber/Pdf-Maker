@@ -19,12 +19,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isOwner(ownerUid) {
-      return isVerifiedUser() && request.auth.uid == ownerUid;
+      return isSignedIn() && request.auth.uid == ownerUid;
     }
 
     function isValidId(id) {
@@ -203,7 +199,7 @@ service cloud.firestore {
     // Root Workspace
     match /workspaces/{ownerUid} {
       allow get: if isValidId(ownerUid) && isOwner(ownerUid);
-      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(ownerUid)
         && isOwner(ownerUid)
         && isValidWorkspace(incoming(), ownerUid)
