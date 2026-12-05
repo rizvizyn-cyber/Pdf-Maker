@@ -1,0 +1,356 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Deny all access unless explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerUid) {
+      return isVerifiedUser() && request.auth.uid == ownerUid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidSellerMap(s) {
+      return s is map
+        && s.keys().hasAll([
+          'companyNamePrimary',
+          'companyNameSecondary',
+          'companyArabicPrimary',
+          'companyArabicSecondary',
+          'phone',
+          'addressLine1',
+          'addressLine2',
+          'addressArabicLine1',
+          'addressArabicLine2',
+          'documentTitle',
+          'thankYouScript',
+          'thankYouSubtext',
+          'navyColor',
+          'orangeColor'
+        ])
+        && s.keys().hasOnly([
+          'companyNamePrimary',
+          'companyNameSecondary',
+          'companyArabicPrimary',
+          'companyArabicSecondary',
+          'phone',
+          'addressLine1',
+          'addressLine2',
+          'addressArabicLine1',
+          'addressArabicLine2',
+          'documentTitle',
+          'thankYouScript',
+          'thankYouSubtext',
+          'navyColor',
+          'orangeColor'
+        ])
+        && s.companyNamePrimary is string && s.companyNamePrimary.size() <= 120
+        && s.companyNameSecondary is string && s.companyNameSecondary.size() <= 120
+        && s.companyArabicPrimary is string && s.companyArabicPrimary.size() <= 120
+        && s.companyArabicSecondary is string && s.companyArabicSecondary.size() <= 120
+        && s.phone is string && s.phone.size() <= 40
+        && s.addressLine1 is string && s.addressLine1.size() <= 160
+        && s.addressLine2 is string && s.addressLine2.size() <= 160
+        && s.addressArabicLine1 is string && s.addressArabicLine1.size() <= 160
+        && s.addressArabicLine2 is string && s.addressArabicLine2.size() <= 160
+        && s.documentTitle is string && s.documentTitle.size() <= 60
+        && s.thankYouScript is string && s.thankYouScript.size() <= 120
+        && s.thankYouSubtext is string && s.thankYouSubtext.size() <= 300
+        && isValidHexColor(s.navyColor)
+        && isValidHexColor(s.orangeColor);
+    }
+
+    function isValidWorkspace(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == ownerUid
+        && data.ownerUid == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffProfile(data, ownerUid, staffId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'name', 'pinHash', 'startingQuotationNo', 'nextQuotationNo',
+          'autoDailyDate', 'autoIncrement', 'activeQuotationId', 'lastWhatsappPhone',
+          'seller', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'pinHash', 'startingQuotationNo', 'nextQuotationNo',
+          'autoDailyDate', 'autoIncrement', 'activeQuotationId', 'lastWhatsappPhone',
+          'seller', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == staffId
+        && isValidId(data.ownerUid) && data.ownerUid == ownerUid && data.ownerUid == request.auth.uid
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.pinHash is string && data.pinHash.size() >= 8 && data.pinHash.size() <= 128
+        && data.startingQuotationNo is string && data.startingQuotationNo.size() >= 1 && data.startingQuotationNo.size() <= 40
+        && data.nextQuotationNo is string && data.nextQuotationNo.size() >= 1 && data.nextQuotationNo.size() <= 40
+        && data.autoDailyDate is bool
+        && data.autoIncrement is bool
+        && data.activeQuotationId is string && data.activeQuotationId.size() <= 128
+        && data.lastWhatsappPhone is string && data.lastWhatsappPhone.size() <= 32
+        && isValidSellerMap(data.seller)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClientPreset(data, ownerUid, staffId, clientId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'staffId', 'name', 'address', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'staffId', 'name', 'address', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == clientId
+        && isValidId(data.ownerUid) && data.ownerUid == ownerUid && data.ownerUid == request.auth.uid
+        && isValidId(data.staffId) && data.staffId == staffId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && data.address is string && data.address.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuotation(data, ownerUid, staffId, quotationId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'staffId', 'quotationNo', 'date', 'clientName', 'clientAddress',
+          'discount', 'deliveryCharges', 'vatPercent', 'subtotal', 'grandTotal', 'itemCount',
+          'seller', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'staffId', 'quotationNo', 'date', 'clientName', 'clientAddress',
+          'discount', 'deliveryCharges', 'vatPercent', 'subtotal', 'grandTotal', 'itemCount',
+          'seller', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == quotationId
+        && isValidId(data.ownerUid) && data.ownerUid == ownerUid && data.ownerUid == request.auth.uid
+        && isValidId(data.staffId) && data.staffId == staffId
+        && data.quotationNo is string && data.quotationNo.size() <= 40
+        && data.date is string && data.date.size() <= 32
+        && data.clientName is string && data.clientName.size() <= 180
+        && data.clientAddress is string && data.clientAddress.size() <= 400
+        && data.discount is number && data.discount >= 0
+        && data.deliveryCharges is number && data.deliveryCharges >= 0
+        && data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100
+        && data.subtotal is number && data.subtotal >= 0
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 200
+        && isValidSellerMap(data.seller)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuotationItem(data, ownerUid, staffId, quotationId, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'staffId', 'quotationId', 'sortOrder',
+          'description', 'specification', 'unit', 'quantity', 'rate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'staffId', 'quotationId', 'sortOrder',
+          'description', 'specification', 'unit', 'quantity', 'rate',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == itemId
+        && isValidId(data.ownerUid) && data.ownerUid == ownerUid && data.ownerUid == request.auth.uid
+        && isValidId(data.staffId) && data.staffId == staffId
+        && isValidId(data.quotationId) && data.quotationId == quotationId
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 200
+        && data.description is string && data.description.size() <= 400
+        && data.specification is string && data.specification.size() <= 300
+        && data.unit is string && data.unit.size() <= 24
+        && data.quantity is number && data.quantity >= 0
+        && data.rate is number && data.rate >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function parentWorkspaceExists(ownerUid) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(ownerUid));
+    }
+
+    function parentStaffExists(ownerUid, staffId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(ownerUid)/staff/$(staffId));
+    }
+
+    function parentQuotationExistsAfter(ownerUid, staffId, quotationId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(ownerUid)/staff/$(staffId)/quotations/$(quotationId));
+    }
+
+    // Root Workspace
+    match /workspaces/{ownerUid} {
+      allow get: if isValidId(ownerUid) && isOwner(ownerUid);
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(ownerUid)
+        && isOwner(ownerUid)
+        && isValidWorkspace(incoming(), ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerUid)
+        && isOwner(ownerUid)
+        && isValidWorkspace(incoming(), ownerUid)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+
+      // Staff Profiles (Name + PIN workspaces)
+      match /staff/{staffId} {
+        allow get: if isValidId(ownerUid) && isValidId(staffId) && isOwner(ownerUid);
+        allow list: if isOwner(ownerUid) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(ownerUid) && isValidId(staffId)
+          && isOwner(ownerUid)
+          && isValidStaffProfile(incoming(), ownerUid, staffId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentWorkspaceExists(ownerUid);
+        allow update: if isValidId(ownerUid) && isValidId(staffId)
+          && isOwner(ownerUid)
+          && isValidStaffProfile(incoming(), ownerUid, staffId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentWorkspaceExists(ownerUid)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nextQuotationNo', 'activeQuotationId', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['autoDailyDate', 'autoIncrement', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['seller', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['lastWhatsappPhone', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pinHash', 'startingQuotationNo', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'nextQuotationNo', 'autoDailyDate', 'autoIncrement', 'activeQuotationId',
+              'lastWhatsappPhone', 'seller', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(ownerUid) && isValidId(staffId)
+          && isOwner(ownerUid)
+          && parentWorkspaceExists(ownerUid);
+
+        // Saved Client Presets
+        match /clients/{clientId} {
+          allow get: if isValidId(ownerUid) && isValidId(staffId) && isValidId(clientId) && isOwner(ownerUid);
+          allow list: if isOwner(ownerUid)
+            && existing().ownerUid == request.auth.uid
+            && existing().staffId == staffId;
+          allow create: if isValidId(ownerUid) && isValidId(staffId) && isValidId(clientId)
+            && isOwner(ownerUid)
+            && isValidClientPreset(incoming(), ownerUid, staffId, clientId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentWorkspaceExists(ownerUid)
+            && parentStaffExists(ownerUid, staffId);
+          allow update: if isValidId(ownerUid) && isValidId(staffId) && isValidId(clientId)
+            && isOwner(ownerUid)
+            && isValidClientPreset(incoming(), ownerUid, staffId, clientId)
+            && incoming().id == existing().id
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().staffId == existing().staffId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && parentWorkspaceExists(ownerUid)
+            && parentStaffExists(ownerUid, staffId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'updatedAt']);
+          allow delete: if isValidId(ownerUid) && isValidId(staffId) && isValidId(clientId)
+            && isOwner(ownerUid)
+            && parentWorkspaceExists(ownerUid)
+            && parentStaffExists(ownerUid, staffId);
+        }
+
+        // Saved & Active Quotations
+        match /quotations/{quotationId} {
+          allow get: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId) && isOwner(ownerUid);
+          allow list: if isOwner(ownerUid)
+            && existing().ownerUid == request.auth.uid
+            && existing().staffId == staffId;
+          allow create: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId)
+            && isOwner(ownerUid)
+            && isValidQuotation(incoming(), ownerUid, staffId, quotationId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentWorkspaceExists(ownerUid)
+            && parentStaffExists(ownerUid, staffId);
+          allow update: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId)
+            && isOwner(ownerUid)
+            && isValidQuotation(incoming(), ownerUid, staffId, quotationId)
+            && incoming().id == existing().id
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().staffId == existing().staffId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && parentWorkspaceExists(ownerUid)
+            && parentStaffExists(ownerUid, staffId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'quotationNo', 'date', 'clientName', 'clientAddress',
+              'discount', 'deliveryCharges', 'vatPercent',
+              'subtotal', 'grandTotal', 'itemCount', 'seller', 'updatedAt'
+            ]);
+          allow delete: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId)
+            && isOwner(ownerUid)
+            && parentWorkspaceExists(ownerUid)
+            && parentStaffExists(ownerUid, staffId);
+
+          // Quotation Line Items Subcollection
+          match /items/{itemId} {
+            allow get: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId) && isValidId(itemId) && isOwner(ownerUid);
+            allow list: if isOwner(ownerUid)
+              && existing().ownerUid == request.auth.uid
+              && existing().staffId == staffId
+              && existing().quotationId == quotationId;
+            allow create: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId) && isValidId(itemId)
+              && isOwner(ownerUid)
+              && isValidQuotationItem(incoming(), ownerUid, staffId, quotationId, itemId)
+              && incoming().createdAt == request.time
+              && incoming().updatedAt == request.time
+              && parentWorkspaceExists(ownerUid)
+              && parentStaffExists(ownerUid, staffId)
+              && parentQuotationExistsAfter(ownerUid, staffId, quotationId);
+            allow update: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId) && isValidId(itemId)
+              && isOwner(ownerUid)
+              && isValidQuotationItem(incoming(), ownerUid, staffId, quotationId, itemId)
+              && incoming().id == existing().id
+              && incoming().ownerUid == existing().ownerUid
+              && incoming().staffId == existing().staffId
+              && incoming().quotationId == existing().quotationId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && parentWorkspaceExists(ownerUid)
+              && parentStaffExists(ownerUid, staffId)
+              && parentQuotationExistsAfter(ownerUid, staffId, quotationId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'sortOrder', 'description', 'specification', 'unit', 'quantity', 'rate', 'updatedAt'
+              ]);
+            allow delete: if isValidId(ownerUid) && isValidId(staffId) && isValidId(quotationId) && isValidId(itemId)
+              && isOwner(ownerUid)
+              && parentWorkspaceExists(ownerUid)
+              && parentStaffExists(ownerUid, staffId);
+          }
+        }
+      }
+    }
+  }
+}

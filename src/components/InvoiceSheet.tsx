@@ -21,7 +21,12 @@ const wrapTextStyle: React.CSSProperties = {
 export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
   ({ invoice }, ref) => {
     const { seller, client, meta, items } = invoice;
-    const { lines, totals } = calculateQuotation(items, meta.discount, meta.vatPercent);
+    const { lines, totals } = calculateQuotation(
+      items,
+      meta.discount,
+      meta.vatPercent,
+      meta.deliveryCharges
+    );
 
     const navy = seller.navyColor || '#0A1238';
     const orange = seller.orangeColor || '#FF5E00';
@@ -426,8 +431,9 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
               display: 'flex',
               flexDirection: 'column',
               border: `1.2px solid ${borderDark}`,
-              minHeight: '280px',
-              marginBottom: '18px',
+              minHeight: 0,
+              overflow: 'hidden',
+              marginBottom: '16px',
             }}
           >
             {/* Dark Navy Table Header */}
@@ -440,33 +446,34 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 fontWeight: 600,
                 textAlign: 'center',
                 borderBottom: `1.2px solid ${borderDark}`,
+                flexShrink: 0,
               }}
             >
-              <div style={{ width: '56px', flexShrink: 0, padding: '10px 4px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
+              <div style={{ width: '56px', flexShrink: 0, padding: '9px 4px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 S.No
               </div>
-              <div style={{ flex: 1.4, minWidth: 0, padding: '10px 8px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
+              <div style={{ flex: 1.4, minWidth: 0, padding: '9px 8px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 Description
               </div>
-              <div style={{ flex: 1.15, minWidth: 0, padding: '10px 8px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
+              <div style={{ flex: 1.15, minWidth: 0, padding: '9px 8px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 Size / Specification
               </div>
-              <div style={{ width: '64px', flexShrink: 0, padding: '10px 4px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
+              <div style={{ width: '64px', flexShrink: 0, padding: '9px 4px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 Unit
               </div>
-              <div style={{ width: '74px', flexShrink: 0, padding: '10px 4px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
+              <div style={{ width: '74px', flexShrink: 0, padding: '9px 4px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 Qty
               </div>
-              <div style={{ width: '92px', flexShrink: 0, padding: '10px 6px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
+              <div style={{ width: '92px', flexShrink: 0, padding: '9px 6px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 Rate (AED)
               </div>
-              <div style={{ width: '108px', flexShrink: 0, padding: '10px 6px' }}>
+              <div style={{ width: '108px', flexShrink: 0, padding: '9px 6px' }}>
                 Total (AED)
               </div>
             </div>
 
             {/* Table Body with Continuous Vertical Borders */}
-            <div style={{ flex: 1, display: 'flex', position: 'relative', minWidth: 0 }}>
+            <div style={{ flex: 1, display: 'flex', position: 'relative', minWidth: 0, minHeight: 0 }}>
               <div
                 style={{
                   position: 'absolute',
@@ -487,8 +494,17 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
               <div style={{ width: '100%', position: 'relative', zIndex: 1 }}>
                 {lines.map((line, idx) => {
                   const rowMinHeight =
-                    lines.length <= 3 ? '58px' : lines.length <= 6 ? '40px' : '32px';
-                  const rowFontSize = lines.length <= 6 ? '12.5px' : '11.5px';
+                    lines.length <= 3
+                      ? '58px'
+                      : lines.length <= 6
+                        ? '40px'
+                        : lines.length <= 9
+                          ? '31px'
+                          : '24px';
+                  const rowPadY =
+                    lines.length <= 6 ? '9px' : lines.length <= 9 ? '5px' : '3.5px';
+                  const rowFontSize =
+                    lines.length <= 6 ? '12.5px' : lines.length <= 9 ? '11.5px' : '10.5px';
                   return (
                   <div
                     key={line.id}
@@ -505,10 +521,10 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         width: '56px',
                         flexShrink: 0,
-                        padding: '10px 4px',
+                        padding: `${rowPadY} 4px`,
                         textAlign: 'center',
                         fontWeight: 700,
-                        fontSize: '14px',
+                        fontSize: lines.length <= 9 ? '14px' : '11.5px',
                         color: '#0f172a',
                       }}
                     >
@@ -518,11 +534,11 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         flex: 1.4,
                         minWidth: 0,
-                        padding: '10px 10px',
+                        padding: `${rowPadY} 10px`,
                         fontWeight: 700,
                         color: '#0f172a',
                         whiteSpace: 'pre-line',
-                        lineHeight: 1.38,
+                        lineHeight: lines.length <= 9 ? 1.35 : 1.22,
                         ...wrapTextStyle,
                       }}
                     >
@@ -532,11 +548,11 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         flex: 1.15,
                         minWidth: 0,
-                        padding: '10px 10px',
+                        padding: `${rowPadY} 10px`,
                         textAlign: 'center',
                         color: '#0f172a',
                         whiteSpace: 'pre-line',
-                        lineHeight: 1.38,
+                        lineHeight: lines.length <= 9 ? 1.35 : 1.22,
                         ...wrapTextStyle,
                       }}
                     >
@@ -546,7 +562,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         width: '64px',
                         flexShrink: 0,
-                        padding: '10px 4px',
+                        padding: `${rowPadY} 4px`,
                         textAlign: 'center',
                         fontWeight: 700,
                         color: '#0f172a',
@@ -558,7 +574,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         width: '74px',
                         flexShrink: 0,
-                        padding: '10px 6px',
+                        padding: `${rowPadY} 6px`,
                         textAlign: 'center',
                         fontWeight: 600,
                         color: '#0f172a',
@@ -570,7 +586,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         width: '92px',
                         flexShrink: 0,
-                        padding: '10px 8px',
+                        padding: `${rowPadY} 8px`,
                         textAlign: 'center',
                         fontWeight: 600,
                         color: '#0f172a',
@@ -582,7 +598,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         width: '108px',
                         flexShrink: 0,
-                        padding: '10px 8px',
+                        padding: `${rowPadY} 8px`,
                         textAlign: 'center',
                         fontWeight: 700,
                         color: '#0f172a',
@@ -745,7 +761,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 12px',
+                    padding: '6.5px 12px',
                     borderRight: `1px solid ${borderSoft}`,
                     fontWeight: 700,
                     fontSize: '12px',
@@ -757,7 +773,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 14px',
+                    padding: '6.5px 14px',
                     textAlign: 'right',
                     fontWeight: 600,
                     fontSize: '12.5px',
@@ -772,7 +788,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 12px',
+                    padding: '6.5px 12px',
                     borderRight: `1px solid ${borderSoft}`,
                     fontWeight: 700,
                     fontSize: '12px',
@@ -784,7 +800,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 14px',
+                    padding: '6.5px 14px',
                     textAlign: 'right',
                     fontWeight: 600,
                     fontSize: '12.5px',
@@ -799,7 +815,34 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 12px',
+                    padding: '6.5px 12px',
+                    borderRight: `1px solid ${borderSoft}`,
+                    fontWeight: 700,
+                    fontSize: '12px',
+                    color: navy,
+                  }}
+                >
+                  Delivery Charges
+                </div>
+                <div
+                  style={{
+                    width: '50%',
+                    padding: '6.5px 14px',
+                    textAlign: 'right',
+                    fontWeight: 600,
+                    fontSize: '12.5px',
+                    color: '#0f172a',
+                  }}
+                >
+                  {totals.deliveryCharges > 0 ? formatCurrency(totals.deliveryCharges) : '-'}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', borderBottom: `1px solid ${borderSoft}` }}>
+                <div
+                  style={{
+                    width: '50%',
+                    padding: '6.5px 12px',
                     borderRight: `1px solid ${borderSoft}`,
                     fontWeight: 700,
                     fontSize: '12px',
@@ -811,7 +854,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 14px',
+                    padding: '6.5px 14px',
                     textAlign: 'right',
                     fontWeight: 600,
                     fontSize: '12.5px',
@@ -826,7 +869,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 12px',
+                    padding: '6.5px 12px',
                     borderRight: `1px solid ${borderSoft}`,
                     fontWeight: 700,
                     fontSize: '12px',
@@ -838,7 +881,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                 <div
                   style={{
                     width: '50%',
-                    padding: '8px 14px',
+                    padding: '6.5px 14px',
                     textAlign: 'right',
                     fontWeight: 600,
                     fontSize: '12.5px',
@@ -858,16 +901,21 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '12px 14px',
+                  padding: '10px 14px',
                   gap: '8px',
                 }}
               >
-                <span style={{ fontSize: '15.5px', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: '14.5px', fontWeight: 800, whiteSpace: 'nowrap' }}>
                   Grand Total (AED)
                 </span>
                 <span
                   style={{
-                    fontSize: totals.grandTotal >= 1000000 ? '18px' : '20px',
+                    fontSize:
+                      totals.grandTotal >= 10000000
+                        ? '16px'
+                        : totals.grandTotal >= 1000000
+                          ? '18px'
+                          : '20px',
                     fontWeight: 800,
                     whiteSpace: 'nowrap',
                   }}

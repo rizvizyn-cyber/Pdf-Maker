@@ -63,6 +63,8 @@ interface InvoiceEditorProps {
   onPrintPdf: () => void;
   isExporting: boolean;
   isSharingWhatsApp: boolean;
+  activeUserName: string;
+  onOpenAccountModal: () => void;
 }
 
 const STEP_META: { step: WizardStep; num: string; label: string }[] = [
@@ -134,12 +136,20 @@ export function InvoiceEditor({
   onPrintPdf,
   isExporting,
   isSharingWhatsApp,
+  activeUserName,
+  onOpenAccountModal,
 }: InvoiceEditorProps) {
   const descriptionInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   const { lines, totals } = useMemo(
-    () => calculateQuotation(invoice.items, invoice.meta.discount, invoice.meta.vatPercent),
-    [invoice.items, invoice.meta.discount, invoice.meta.vatPercent]
+    () =>
+      calculateQuotation(
+        invoice.items,
+        invoice.meta.discount,
+        invoice.meta.vatPercent,
+        invoice.meta.deliveryCharges
+      ),
+    [invoice.items, invoice.meta.discount, invoice.meta.vatPercent, invoice.meta.deliveryCharges]
   );
 
   const clientPresetOptions: DropdownOption[] = useMemo(
@@ -241,9 +251,31 @@ export function InvoiceEditor({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateSeller('customLogoDataUrl', reader.result);
-      }
+      if (typeof reader.result !== 'string') return;
+      const rawDataUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 380;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          updateSeller('customLogoDataUrl', rawDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        try {
+          updateSeller('customLogoDataUrl', canvas.toDataURL('image/png'));
+        } catch {
+          updateSeller('customLogoDataUrl', rawDataUrl);
+        }
+      };
+      img.onerror = () => updateSeller('customLogoDataUrl', rawDataUrl);
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -307,6 +339,16 @@ export function InvoiceEditor({
             >
               <Building2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
               Company
+            </motion.button>
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              onClick={onOpenAccountModal}
+              title={`Active Account: ${activeUserName} (Switch / Manage)`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
+            >
+              <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="truncate">{activeUserName}</span>
             </motion.button>
             <button
               type="button"
@@ -475,7 +517,7 @@ export function InvoiceEditor({
                   />
                 </div>
 
-                <div className="sm:col-span-2 min-w-0">
+                <div className="min-w-0">
                   <label className={labelClass} htmlFor="qt-discount">
                     Discount (AED)
                   </label>
@@ -488,6 +530,28 @@ export function InvoiceEditor({
                     onChange={(e) => {
                       const parsed = parseFloat(e.target.value);
                       updateMeta('discount', Number.isFinite(parsed) ? Math.max(0, parsed) : 0);
+                    }}
+                    placeholder="0.00"
+                    className={`${inputClass} font-mono-tabular`}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className={labelClass} htmlFor="qt-delivery">
+                    Delivery Charges (AED)
+                  </label>
+                  <input
+                    id="qt-delivery"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={invoice.meta.deliveryCharges === 0 ? '' : invoice.meta.deliveryCharges}
+                    onChange={(e) => {
+                      const parsed = parseFloat(e.target.value);
+                      updateMeta(
+                        'deliveryCharges',
+                        Number.isFinite(parsed) ? Math.max(0, parsed) : 0
+                      );
                     }}
                     placeholder="0.00"
                     className={`${inputClass} font-mono-tabular`}
@@ -954,9 +1018,51 @@ export function InvoiceEditor({
                 ))}
               </div>
 
-              {/* Symmetrical Financial Summary Card */}
+              {/* Symmetrical Financial Summary Card with Quick Discount & Delivery Inputs */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3 min-w-0">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <label className={labelClass} htmlFor="step3-discount">
+                      Discount (AED)
+                    </label>
+                    <input
+                      id="step3-discount"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={invoice.meta.discount === 0 ? '' : invoice.meta.discount}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        updateMeta('discount', Number.isFinite(parsed) ? Math.max(0, parsed) : 0);
+                      }}
+                      placeholder="0.00"
+                      className={`${inputClass} font-mono-tabular`}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className={labelClass} htmlFor="step3-delivery">
+                      Delivery Charges (AED)
+                    </label>
+                    <input
+                      id="step3-delivery"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={invoice.meta.deliveryCharges === 0 ? '' : invoice.meta.deliveryCharges}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        updateMeta(
+                          'deliveryCharges',
+                          Number.isFinite(parsed) ? Math.max(0, parsed) : 0
+                        );
+                      }}
+                      placeholder="0.00"
+                      className={`${inputClass} font-mono-tabular`}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
                   <div className="min-w-0">
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       Total (AED)
@@ -975,13 +1081,21 @@ export function InvoiceEditor({
                   </div>
                   <div className="min-w-0">
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Delivery
+                    </div>
+                    <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono-tabular mt-0.5 truncate">
+                      {totals.deliveryCharges > 0 ? formatCurrency(totals.deliveryCharges) : '-'}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       VAT {(Number.isFinite(invoice.meta.vatPercent) ? invoice.meta.vatPercent : 0).toFixed(2)}%
                     </div>
                     <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono-tabular mt-0.5 truncate">
                       {formatCurrency(totals.vatAmount)}
                     </div>
                   </div>
-                  <div className="min-w-0 sm:text-right">
+                  <div className="min-w-0 col-span-2 sm:col-span-1 sm:text-right">
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       Grand Total (AED)
                     </div>

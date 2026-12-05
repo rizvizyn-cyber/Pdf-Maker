@@ -80,9 +80,9 @@ function integerToWords(num: number): string {
 }
 
 export function formatAmountInWordsAed(amount: number): string {
-  const rounded = Math.round((Number.isFinite(amount) ? Math.max(0, amount) : 0) * 100) / 100;
-  const dirhams = Math.floor(rounded);
-  const fils = Math.round((rounded - dirhams) * 100);
+  const totalFils = Math.round((Number.isFinite(amount) ? Math.max(0, amount) : 0) * 100);
+  const dirhams = Math.floor(totalFils / 100);
+  const fils = totalFils % 100;
 
   const dirhamWords = integerToWords(dirhams);
   if (fils > 0) {

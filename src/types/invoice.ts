@@ -25,6 +25,7 @@ export interface QuotationMeta {
   quotationNo: string;
   date: string;
   discount: number;
+  deliveryCharges: number;
   vatPercent: number;
 }
 
@@ -44,6 +45,10 @@ export interface QuotationDocument {
   client: ClientDetails;
   meta: QuotationMeta;
   items: QuotationLineItem[];
+  summaryTotals?: {
+    grandTotal: number;
+    itemCount: number;
+  };
 }
 
 export interface SavedClientPreset {
@@ -58,7 +63,17 @@ export interface CalculatedLineItem extends QuotationLineItem {
 export interface QuotationTotals {
   subtotal: number;
   discount: number;
+  deliveryCharges: number;
   taxableAmount: number;
   vatAmount: number;
   grandTotal: number;
 }
+
+export interface UserAccount {
+  id: string;
+  name: string;
+  pinHash: string;
+  startingQuotationNo: string;
+  createdAt: string;
+}
+

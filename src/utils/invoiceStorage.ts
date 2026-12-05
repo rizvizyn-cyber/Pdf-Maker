@@ -1,22 +1,12 @@
 import {
   CalculatedLineItem,
-  ClientDetails,
   QuotationDocument,
   QuotationLineItem,
   QuotationTotals,
   SavedClientPreset,
   SellerProfile,
 } from '../types/invoice';
-
-const STORAGE_KEYS = {
-  SELLER_PROFILE: 'zahrat_quotation_seller_v2',
-  SAVED_QUOTATIONS: 'zahrat_quotation_history_v2',
-  SAVED_CLIENTS: 'zahrat_quotation_clients_v2',
-  ACTIVE_DRAFT: 'zahrat_quotation_draft_v2',
-  QUOTATION_COUNTER: 'zahrat_quotation_counter_v2',
-  AUTO_INCREMENT_FLAG: 'zahrat_quotation_auto_inc_v2',
-  AUTO_DAILY_DATE_FLAG: 'zahrat_quotation_auto_date_v2',
-};
+import { getUserStorageKey } from './accountStorage';
 
 export const DEFAULT_SELLER_PROFILE: SellerProfile = {
   companyNamePrimary: 'ZAHRAT AL NOUF',
@@ -69,52 +59,52 @@ export function incrementQuotationNumber(currentNo: string): string {
   return `${trimmed}-1`;
 }
 
-export function loadNextQuotationNumber(): string {
+export function loadNextQuotationNumber(userId: string, fallbackStart = '1'): string {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.QUOTATION_COUNTER);
-    return raw && raw.trim() ? raw.trim() : '25';
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'counter_v2'));
+    return raw && raw.trim() ? raw.trim() : fallbackStart;
   } catch {
-    return '25';
+    return fallbackStart;
   }
 }
 
-export function saveNextQuotationNumber(nextNo: string): void {
+export function saveNextQuotationNumber(userId: string, nextNo: string): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.QUOTATION_COUNTER, nextNo);
+    localStorage.setItem(getUserStorageKey(userId, 'counter_v2'), nextNo);
   } catch {
     // Ignore storage error
   }
 }
 
-export function loadAutoIncrementSetting(): boolean {
+export function loadAutoIncrementSetting(userId: string): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.AUTO_INCREMENT_FLAG);
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'auto_inc_v2'));
     return raw === null ? true : raw === 'true';
   } catch {
     return true;
   }
 }
 
-export function saveAutoIncrementSetting(enabled: boolean): void {
+export function saveAutoIncrementSetting(userId: string, enabled: boolean): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.AUTO_INCREMENT_FLAG, String(enabled));
+    localStorage.setItem(getUserStorageKey(userId, 'auto_inc_v2'), String(enabled));
   } catch {
     // Ignore storage error
   }
 }
 
-export function loadAutoDailyDateSetting(): boolean {
+export function loadAutoDailyDateSetting(userId: string): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.AUTO_DAILY_DATE_FLAG);
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'auto_date_v2'));
     return raw === null ? true : raw === 'true';
   } catch {
     return true;
   }
 }
 
-export function saveAutoDailyDateSetting(enabled: boolean): void {
+export function saveAutoDailyDateSetting(userId: string, enabled: boolean): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.AUTO_DAILY_DATE_FLAG, String(enabled));
+    localStorage.setItem(getUserStorageKey(userId, 'auto_date_v2'), String(enabled));
   } catch {
     // Ignore storage error
   }
@@ -122,7 +112,7 @@ export function saveAutoDailyDateSetting(enabled: boolean): void {
 
 export function createSampleQuotation(
   seller: SellerProfile = DEFAULT_SELLER_PROFILE,
-  quotationNo = '25'
+  quotationNo = '1'
 ): QuotationDocument {
   return {
     id: `qt-${Date.now()}`,
@@ -136,6 +126,7 @@ export function createSampleQuotation(
       quotationNo,
       date: formatSlashDate(new Date()),
       discount: 0,
+      deliveryCharges: 0,
       vatPercent: 5,
     },
     items: [
@@ -167,6 +158,7 @@ export function createBlankQuotation(
       quotationNo: nextQuotationNo,
       date: formatSlashDate(new Date()),
       discount: 0,
+      deliveryCharges: 0,
       vatPercent: 5,
     },
     items: [
@@ -185,7 +177,8 @@ export function createBlankQuotation(
 export function calculateQuotation(
   items: QuotationLineItem[],
   discountInput: number,
-  vatPercentInput: number
+  vatPercentInput: number,
+  deliveryChargesInput = 0
 ): {
   lines: CalculatedLineItem[];
   totals: QuotationTotals;
@@ -209,7 +202,11 @@ export function calculateQuotation(
     subtotal,
     Math.round((Number.isFinite(discountInput) ? Math.max(0, discountInput) : 0) * 100) / 100
   );
-  const taxableAmount = Math.round((subtotal - discount) * 100) / 100;
+  const deliveryCharges =
+    Math.round(
+      (Number.isFinite(deliveryChargesInput) ? Math.max(0, deliveryChargesInput) : 0) * 100
+    ) / 100;
+  const taxableAmount = Math.round((subtotal - discount + deliveryCharges) * 100) / 100;
   const vatPct = Number.isFinite(vatPercentInput) ? Math.max(0, vatPercentInput) : 0;
   const vatAmount = Math.round(taxableAmount * (vatPct / 100) * 100) / 100;
   const grandTotal = Math.round((taxableAmount + vatAmount) * 100) / 100;
@@ -219,6 +216,7 @@ export function calculateQuotation(
     totals: {
       subtotal,
       discount,
+      deliveryCharges,
       taxableAmount,
       vatAmount,
       grandTotal,
@@ -226,9 +224,9 @@ export function calculateQuotation(
   };
 }
 
-export function loadSellerProfile(): SellerProfile {
+export function loadSellerProfile(userId: string): SellerProfile {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SELLER_PROFILE);
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'seller_v2'));
     if (!raw) return DEFAULT_SELLER_PROFILE;
     return { ...DEFAULT_SELLER_PROFILE, ...JSON.parse(raw) };
   } catch {
@@ -236,9 +234,9 @@ export function loadSellerProfile(): SellerProfile {
   }
 }
 
-export function saveSellerProfile(profile: SellerProfile): void {
+export function saveSellerProfile(userId: string, profile: SellerProfile): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.SELLER_PROFILE, JSON.stringify(profile));
+    localStorage.setItem(getUserStorageKey(userId, 'seller_v2'), JSON.stringify(profile));
   } catch {
     // Ignore storage error
   }
@@ -292,6 +290,9 @@ function normalizeQuotation(raw: unknown): QuotationDocument | null {
       discount: Number.isFinite(Number(candidate.meta.discount))
         ? Math.max(0, Number(candidate.meta.discount))
         : 0,
+      deliveryCharges: Number.isFinite(Number(candidate.meta.deliveryCharges))
+        ? Math.max(0, Number(candidate.meta.deliveryCharges))
+        : 0,
       vatPercent: Number.isFinite(Number(candidate.meta.vatPercent))
         ? Math.max(0, Number(candidate.meta.vatPercent))
         : 5,
@@ -300,9 +301,9 @@ function normalizeQuotation(raw: unknown): QuotationDocument | null {
   };
 }
 
-export function loadSavedQuotations(): QuotationDocument[] {
+export function loadSavedQuotations(userId: string): QuotationDocument[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SAVED_QUOTATIONS);
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'history_v2'));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -314,17 +315,17 @@ export function loadSavedQuotations(): QuotationDocument[] {
   }
 }
 
-export function saveQuotationsList(list: QuotationDocument[]): void {
+export function saveQuotationsList(userId: string, list: QuotationDocument[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.SAVED_QUOTATIONS, JSON.stringify(list));
+    localStorage.setItem(getUserStorageKey(userId, 'history_v2'), JSON.stringify(list));
   } catch {
     // Ignore storage error
   }
 }
 
-export function loadSavedClients(): SavedClientPreset[] {
+export function loadSavedClients(userId: string): SavedClientPreset[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SAVED_CLIENTS);
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'clients_v2'));
     if (!raw) return DEFAULT_CLIENTS;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_CLIENTS;
@@ -333,17 +334,17 @@ export function loadSavedClients(): SavedClientPreset[] {
   }
 }
 
-export function saveClientsList(clients: SavedClientPreset[]): void {
+export function saveClientsList(userId: string, clients: SavedClientPreset[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.SAVED_CLIENTS, JSON.stringify(clients));
+    localStorage.setItem(getUserStorageKey(userId, 'clients_v2'), JSON.stringify(clients));
   } catch {
     // Ignore storage error
   }
 }
 
-export function loadActiveDraft(): QuotationDocument | null {
+export function loadActiveDraft(userId: string): QuotationDocument | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.ACTIVE_DRAFT);
+    const raw = localStorage.getItem(getUserStorageKey(userId, 'draft_v2'));
     if (!raw) return null;
     return normalizeQuotation(JSON.parse(raw));
   } catch {
@@ -351,10 +352,11 @@ export function loadActiveDraft(): QuotationDocument | null {
   }
 }
 
-export function saveActiveDraft(doc: QuotationDocument): void {
+export function saveActiveDraft(userId: string, doc: QuotationDocument): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.ACTIVE_DRAFT, JSON.stringify(doc));
+    localStorage.setItem(getUserStorageKey(userId, 'draft_v2'), JSON.stringify(doc));
   } catch {
     // Ignore storage error
   }
 }
+

@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Root cloud workspace owned by a verified Google-authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the workspace owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerUid", "displayName", "createdAt", "updatedAt"]
+    },
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Individual staff profile with Name + PIN access, isolated quotation sequence, and company defaults.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "pinHash": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "startingQuotationNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "nextQuotationNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "autoDailyDate": {
+          "type": "boolean"
+        },
+        "autoIncrement": {
+          "type": "boolean"
+        },
+        "activeQuotationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastWhatsappPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "seller": {
+          "type": "object",
+          "description": "Company branding and header settings for this staff workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "name",
+        "pinHash",
+        "startingQuotationNo",
+        "nextQuotationNo",
+        "autoDailyDate",
+        "autoIncrement",
+        "activeQuotationId",
+        "lastWhatsappPhone",
+        "seller",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClientPreset": {
+      "title": "ClientPreset",
+      "description": "Saved client name and address preset under a staff workspace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "staffId", "name", "address", "createdAt", "updatedAt"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Quotation header, client info, pricing totals, and seller snapshot.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quotationNo": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "clientAddress": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "discount": {
+          "type": "number"
+        },
+        "deliveryCharges": {
+          "type": "number"
+        },
+        "vatPercent": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "grandTotal": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "seller": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "staffId",
+        "quotationNo",
+        "date",
+        "clientName",
+        "clientAddress",
+        "discount",
+        "deliveryCharges",
+        "vatPercent",
+        "subtotal",
+        "grandTotal",
+        "itemCount",
+        "seller",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuotationItem": {
+      "title": "QuotationItem",
+      "description": "Individual line item stored in the quotation items subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quotationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "specification": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "rate": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "staffId",
+        "quotationId",
+        "sortOrder",
+        "description",
+        "specification",
+        "unit",
+        "quantity",
+        "rate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{ownerUid}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "User-owned cloud workspace root document."
+    },
+    "/workspaces/{ownerUid}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Staff user profile with Name+PIN, quotation sequence, and company branding defaults."
+    },
+    "/workspaces/{ownerUid}/staff/{staffId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientPreset" },
+      "description": "Saved client presets belonging to a specific staff profile."
+    },
+    "/workspaces/{ownerUid}/staff/{staffId}/quotations/{quotationId}": {
+      "schema": { "$ref": "#/entities/Quotation" },
+      "description": "Quotation documents belonging to a specific staff profile."
+    },
+    "/workspaces/{ownerUid}/staff/{staffId}/quotations/{quotationId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/QuotationItem" },
+      "description": "Line items subcollection for a quotation."
+    }
+  }
+}

@@ -4,30 +4,47 @@ import { Check, Copy, ExternalLink, FileCheck2, MessageCircle, X } from 'lucide-
 
 interface WhatsAppModalProps {
   isOpen: boolean;
+  userId: string;
   filename: string;
   quotationNo: string;
   initialMessage: string;
+  cloudPhone?: string;
+  onCloudPhoneSave?: (phone: string) => void;
   onClose: () => void;
 }
 
-const PHONE_STORAGE_KEY = 'zahrat_whatsapp_last_phone_v1';
+function getPhoneStorageKey(userId: string): string {
+  return `zahrat_u_${userId}_whatsapp_phone_v1`;
+}
 
 export function WhatsAppModal({
   isOpen,
+  userId,
   filename,
   quotationNo,
   initialMessage,
+  cloudPhone = '',
+  onCloudPhoneSave,
   onClose,
 }: WhatsAppModalProps) {
   const [phone, setPhone] = useState<string>(() => {
     try {
-      return localStorage.getItem(PHONE_STORAGE_KEY) || '';
+      return cloudPhone || localStorage.getItem(getPhoneStorageKey(userId)) || '';
     } catch {
-      return '';
+      return cloudPhone || '';
     }
   });
   const [message, setMessage] = useState(initialMessage);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    try {
+      const local = localStorage.getItem(getPhoneStorageKey(userId)) || '';
+      setPhone(cloudPhone || local);
+    } catch {
+      setPhone(cloudPhone || '');
+    }
+  }, [userId, cloudPhone]);
 
   useEffect(() => {
     if (isOpen) {
@@ -48,10 +65,11 @@ export function WhatsAppModal({
   const handlePhoneChange = (val: string) => {
     setPhone(val);
     try {
-      localStorage.setItem(PHONE_STORAGE_KEY, val);
+      localStorage.setItem(getPhoneStorageKey(userId), val);
     } catch {
       // Ignore storage error
     }
+    onCloudPhoneSave?.(val);
   };
 
   const digits = phone.replace(/[^\d]/g, '');

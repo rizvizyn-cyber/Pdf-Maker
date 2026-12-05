@@ -81,11 +81,19 @@ export async function downloadInvoicePdf(
 }
 
 export function formatWhatsAppSummary(doc: QuotationDocument): string {
-  const { totals } = calculateQuotation(doc.items, doc.meta.discount, doc.meta.vatPercent);
+  const { totals } = calculateQuotation(
+    doc.items,
+    doc.meta.discount,
+    doc.meta.vatPercent,
+    doc.meta.deliveryCharges
+  );
   const company = `${doc.seller.companyNamePrimary} ${doc.seller.companyNameSecondary}`.trim();
   const lines: string[] = [
     `Hello${doc.client.name.trim() ? ` ${doc.client.name.trim()}` : ''},`,
     `Please find attached our ${doc.seller.documentTitle || 'Quotation'} #${doc.meta.quotationNo || '-'} dated ${doc.meta.date || '-'} from ${company}.`,
+    ...(totals.deliveryCharges > 0
+      ? [`Delivery Charges: AED ${formatCurrency(totals.deliveryCharges)}`]
+      : []),
     '',
     `Grand Total: AED ${formatCurrency(totals.grandTotal)}`,
     '',

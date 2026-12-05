@@ -233,11 +233,19 @@ export function SavedDrawer({
                     ) : (
                       <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
                         {filteredQuotations.map((doc) => {
+                          const hasLoadedItems = doc.items.length > 0;
                           const { totals: docTotals } = calculateQuotation(
                             doc.items,
                             doc.meta.discount,
-                            doc.meta.vatPercent
+                            doc.meta.vatPercent,
+                            doc.meta.deliveryCharges
                           );
+                          const displayGrandTotal = hasLoadedItems
+                            ? docTotals.grandTotal
+                            : (doc.summaryTotals?.grandTotal ?? docTotals.grandTotal);
+                          const displayItemCount = hasLoadedItems
+                            ? doc.items.length
+                            : (doc.summaryTotals?.itemCount ?? 0);
                           return (
                             <div
                               key={doc.id}
@@ -259,8 +267,8 @@ export function SavedDrawer({
                                   {doc.client.name || 'Unnamed Client'}
                                 </div>
                                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
-                                  AED {formatCurrency(docTotals.grandTotal)} · {doc.items.length}{' '}
-                                  item{doc.items.length === 1 ? '' : 's'}
+                                  AED {formatCurrency(displayGrandTotal)} · {displayItemCount}{' '}
+                                  item{displayItemCount === 1 ? '' : 's'}
                                 </div>
                               </div>
 

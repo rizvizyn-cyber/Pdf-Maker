@@ -346,7 +346,14 @@ function parseInvoiceDateString(val: string): Date | null {
     let year = parseInt(slashMatch[3], 10);
     if (year < 100) year += 2000;
     const d = new Date(year, monthIdx, day);
-    if (!Number.isNaN(d.getTime())) return d;
+    if (
+      !Number.isNaN(d.getTime()) &&
+      d.getFullYear() === year &&
+      d.getMonth() === monthIdx &&
+      d.getDate() === day
+    ) {
+      return d;
+    }
   }
 
   // Fallback for D-MMM-YY
@@ -360,7 +367,14 @@ function parseInvoiceDateString(val: string): Date | null {
     if (!Number.isNaN(day) && monthIdx >= 0 && !Number.isNaN(year)) {
       if (year < 100) year += 2000;
       const d = new Date(year, monthIdx, day);
-      if (!Number.isNaN(d.getTime())) return d;
+      if (
+        !Number.isNaN(d.getTime()) &&
+        d.getFullYear() === year &&
+        d.getMonth() === monthIdx &&
+        d.getDate() === day
+      ) {
+        return d;
+      }
     }
   }
   const parsed = new Date(trimmed);
