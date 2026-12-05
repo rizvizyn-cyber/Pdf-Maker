@@ -1134,47 +1134,64 @@ export default function App() {
     return stampedDoc;
   };
 
+  const resetEditorAfterPdfExport = (
+    exportedDoc: QuotationDocument,
+    nextNo: string,
+    shouldSaveNextNo: boolean
+  ) => {
+    if (!activeUser) return;
+    const blankBase = createBlankQuotation(exportedDoc.seller, nextNo);
+    const freshDoc: QuotationDocument = {
+      ...blankBase,
+      meta: {
+        ...blankBase.meta,
+        date: autoDailyDate ? formatSlashDate(new Date()) : exportedDoc.meta.date,
+        vatPercent: exportedDoc.meta.vatPercent,
+      },
+    };
+
+    hasEditedCurrentDocRef.current = false;
+    lastSyncedQuotationSigRef.current = '';
+    if (shouldSaveNextNo) {
+      setNextQuotationNo(nextNo);
+      saveNextQuotationNumber(activeUser.id, nextNo);
+    }
+    setQuotation(freshDoc);
+    saveActiveDraft(activeUser.id, freshDoc);
+    goToStep(1);
+
+    if (cloudUser) {
+      void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
+        ...(shouldSaveNextNo ? { nextQuotationNo: nextNo } : {}),
+        activeQuotationId: toSafeFirestoreId(freshDoc.id, 'qt'),
+      }).catch(() => {
+        // Non-blocking
+      });
+    }
+  };
+
   const handleDownloadPdf = async () => {
     if (!activeUser || !exportSheetRef.current || isExporting) return;
     setIsExporting(true);
     try {
-      const currentNo = quotation.meta.quotationNo || nextQuotationNo;
+      const snapshot = quotation;
+      const currentNo = snapshot.meta.quotationNo || nextQuotationNo;
       const filename = await downloadInvoicePdf(
         exportSheetRef.current,
-        quotation.client.name,
+        snapshot.client.name,
         currentNo
       );
 
-      upsertSavedQuotation(quotation);
+      upsertSavedQuotation(snapshot);
 
-      if (autoIncrement) {
-        const incrementedNo = incrementQuotationNumber(currentNo);
-        const nextDocId = `qt-${Date.now()}`;
-        const nextDoc: QuotationDocument = {
-          ...quotation,
-          id: nextDocId,
-          updatedAt: new Date().toISOString(),
-          meta: {
-            ...quotation.meta,
-            quotationNo: incrementedNo,
-          },
-        };
-        hasEditedCurrentDocRef.current = false;
-        lastSyncedQuotationSigRef.current = '';
-        setNextQuotationNo(incrementedNo);
-        saveNextQuotationNumber(activeUser.id, incrementedNo);
-        setQuotation(nextDoc);
-        if (cloudUser) {
-          void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-            nextQuotationNo: incrementedNo,
-          }).catch(() => {
-            // Non-blocking
-          });
-        }
-        showToast(`Downloaded ${filename} · Ready for Quotation #${incrementedNo}`);
-      } else {
-        showToast(`Downloaded ${filename}`);
-      }
+      const nextNo = autoIncrement ? incrementQuotationNumber(currentNo) : currentNo;
+      resetEditorAfterPdfExport(snapshot, nextNo, autoIncrement);
+
+      showToast(
+        autoIncrement
+          ? `Downloaded ${filename} · Cleared for Quotation #${nextNo}`
+          : `Downloaded ${filename} · Cleared for next quotation`
+      );
     } catch (err) {
       console.error('PDF export failed:', err);
       showToast('PDF download failed. Try "Print PDF" instead.', 'error');
@@ -1198,33 +1215,9 @@ export default function App() {
 
       upsertSavedQuotation(snapshot);
 
-      let nextNoNotice = '';
-      if (autoIncrement) {
-        const incrementedNo = incrementQuotationNumber(currentNo);
-        const nextDocId = `qt-${Date.now()}`;
-        const nextDoc: QuotationDocument = {
-          ...snapshot,
-          id: nextDocId,
-          updatedAt: new Date().toISOString(),
-          meta: {
-            ...snapshot.meta,
-            quotationNo: incrementedNo,
-          },
-        };
-        hasEditedCurrentDocRef.current = false;
-        lastSyncedQuotationSigRef.current = '';
-        setNextQuotationNo(incrementedNo);
-        saveNextQuotationNumber(activeUser.id, incrementedNo);
-        setQuotation(nextDoc);
-        if (cloudUser) {
-          void updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-            nextQuotationNo: incrementedNo,
-          }).catch(() => {
-            // Non-blocking
-          });
-        }
-        nextNoNotice = ` · Next #${incrementedNo}`;
-      }
+      const nextNo = autoIncrement ? incrementQuotationNumber(currentNo) : currentNo;
+      resetEditorAfterPdfExport(snapshot, nextNo, autoIncrement);
+      const nextNoNotice = autoIncrement ? ` · Next #${nextNo}` : '';
 
       if (outcome.status === 'native-shared') {
         showToast(`Sent ${outcome.filename} to WhatsApp${nextNoNotice}`);
@@ -1235,7 +1228,7 @@ export default function App() {
           quotationNo: currentNo,
           message: summary,
         });
-        showToast(`Saved ${outcome.filename} — ready to attach on WhatsApp${nextNoNotice}`);
+        showToast(`Saved ${outcome.filename} — cleared for next quotation${nextNoNotice}`);
       }
     } catch (err) {
       console.error('WhatsApp PDF share failed:', err);
