@@ -30,7 +30,6 @@ import {
   DEFAULT_CLIENTS,
   DEFAULT_SELLER_PROFILE,
   formatSlashDate,
-  loadActiveDraft,
   loadAutoDailyDateSetting,
   loadAutoIncrementSetting,
   loadNextQuotationNumber,
@@ -714,7 +713,6 @@ export async function migrateSingleLocalAccountToCloudIfEmpty(
   const nextNo = loadNextQuotationNumber(localAcc.id, localAcc.startingQuotationNo || '1');
   const autoDailyDate = loadAutoDailyDateSetting(localAcc.id);
   const autoIncrement = loadAutoIncrementSetting(localAcc.id);
-  const activeDraft = loadActiveDraft(localAcc.id);
   const savedQuotations = loadSavedQuotations(localAcc.id);
   const savedClients = loadSavedClients(localAcc.id);
 
@@ -722,7 +720,7 @@ export async function migrateSingleLocalAccountToCloudIfEmpty(
     nextQuotationNo: nextNo,
     autoDailyDate,
     autoIncrement,
-    activeQuotationId: activeDraft ? toSafeFirestoreId(activeDraft.id, 'qt') : '',
+    activeQuotationId: '',
     seller,
   });
 
@@ -735,9 +733,6 @@ export async function migrateSingleLocalAccountToCloudIfEmpty(
   for (const qDoc of savedQuotations.slice(0, 20)) {
     mergedDocs.set(qDoc.id, qDoc);
   }
-  if (activeDraft) {
-    mergedDocs.set(activeDraft.id, activeDraft);
-  }
 
   for (const qDoc of mergedDocs.values()) {
     await saveQuotationWithItemsToCloud(ownerUid, localAcc.id, qDoc);
@@ -748,7 +743,7 @@ export async function migrateSingleLocalAccountToCloudIfEmpty(
     nextQuotationNo: nextNo,
     autoDailyDate,
     autoIncrement,
-    activeQuotationId: activeDraft ? toSafeFirestoreId(activeDraft.id, 'qt') : '',
+    activeQuotationId: '',
     lastWhatsappPhone: '',
     seller,
     updatedAtIso: new Date().toISOString(),

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -45,7 +45,7 @@ interface InvoiceEditorProps {
   savedClients: SavedClientPreset[];
   onSaveClientPreset: (client: ClientDetails) => void;
   onOpenDrawer: (section: DrawerSection) => void;
-  onLoadSampleQuotation: () => void;
+  onResetQuotationToZero: () => void;
   onAutoSaveCompanyDefaults: (seller: SellerProfile) => void;
   onSaveCompanyDefaults: (seller: SellerProfile) => void;
   onResetCompanyDefaults: () => void;
@@ -112,7 +112,7 @@ export function InvoiceEditor({
   savedClients,
   onSaveClientPreset,
   onOpenDrawer,
-  onLoadSampleQuotation,
+  onResetQuotationToZero,
   onAutoSaveCompanyDefaults,
   onSaveCompanyDefaults,
   onResetCompanyDefaults,
@@ -125,6 +125,7 @@ export function InvoiceEditor({
   onOpenAccountModal,
 }: InvoiceEditorProps) {
   const descriptionInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   const { lines, totals } = useMemo(
     () =>
@@ -315,14 +316,16 @@ export function InvoiceEditor({
               <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="truncate">{activeUserName}</span>
             </motion.button>
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
-              onClick={onLoadSampleQuotation}
-              className="inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#0A1238] dark:hover:text-[#FF5E00] hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => setResetConfirmOpen(true)}
+              title="Quotation Reset (Start From 0)"
+              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#FF5E00] dark:hover:text-[#FF5E00] hover:bg-[#FF5E00]/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Sample
-            </button>
+              Reset (From 0)
+            </motion.button>
           </div>
 
           <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono-tabular text-slate-500 dark:text-slate-400 min-w-0">
@@ -1340,6 +1343,78 @@ export function InvoiceEditor({
           </motion.button>
         )}
       </div>
+
+      {/* Quotation Reset (Start From 0) Confirmation Modal */}
+      <AnimatePresence>
+        {resetConfirmOpen && (
+          <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setResetConfirmOpen(false)}
+              className="fixed inset-0 bg-[#0A1238]/45 dark:bg-slate-950/75 backdrop-blur-[3px]"
+              aria-hidden="true"
+            />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="reset-zero-title"
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              className="relative z-10 w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+            >
+              <div className="h-1 bg-gradient-to-r from-[#0A1238] via-[#FF5E00] to-[#0A1238]" />
+              <div className="p-5 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#FF5E00]/15 text-[#FF5E00] flex items-center justify-center shrink-0">
+                    <RotateCcw className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3
+                      id="reset-zero-title"
+                      className="text-sm font-bold text-slate-900 dark:text-slate-100 font-display"
+                    >
+                      Quotation Reset (Start From 0)
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                      All client details and line items will be cleared, and the Quotation No. will reset to{' '}
+                      <span className="font-bold text-slate-800 dark:text-slate-200 font-mono-tabular">
+                        #0
+                      </span>
+                      . Saved History will not be deleted.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setResetConfirmOpen(false)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    type="button"
+                    onClick={() => {
+                      setResetConfirmOpen(false);
+                      onResetQuotationToZero();
+                    }}
+                    className="rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-4 py-2 text-xs font-semibold text-white transition-colors shadow-xs cursor-pointer"
+                  >
+                    Reset &amp; Start From 0
+                  </motion.button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -114,38 +114,6 @@ function createUniqueId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function createSampleQuotation(
-  seller: SellerProfile = DEFAULT_SELLER_PROFILE,
-  quotationNo = '1'
-): QuotationDocument {
-  return {
-    id: createUniqueId('qt'),
-    updatedAt: new Date().toISOString(),
-    seller: { ...seller },
-    client: {
-      name: '',
-      address: '',
-    },
-    meta: {
-      quotationNo,
-      date: formatSlashDate(new Date()),
-      discount: 0,
-      deliveryCharges: 0,
-      vatPercent: 5,
-    },
-    items: [
-      {
-        id: 'item-1',
-        description: 'WOOD 40mm x 80mm\nLength 4 Meter',
-        specification: '40mm x 80mm\nLength: 4 Meter',
-        unit: 'PCS',
-        quantity: 2000,
-        rate: 26,
-      },
-    ],
-  };
-}
-
 export function createBlankQuotation(
   seller: SellerProfile = DEFAULT_SELLER_PROFILE,
   nextQuotationNo: string

@@ -74,7 +74,6 @@ import {
 import {
   calculateQuotation,
   createBlankQuotation,
-  createSampleQuotation,
   DEFAULT_CLIENTS,
   DEFAULT_SELLER_PROFILE,
   formatSlashDate,
@@ -231,7 +230,6 @@ export default function App() {
   const lastSyncedSellerSigRef = useRef<string>('');
   const sellerSyncTimerRef = useRef<number | null>(null);
   const phoneSyncTimerRef = useRef<number | null>(null);
-  const initialRemoteDraftCheckedStaffRef = useRef<string | null>(null);
   const pendingUploadIdsRef = useRef<string[]>(pendingUploadIds);
   pendingUploadIdsRef.current = pendingUploadIds;
 
@@ -444,39 +442,19 @@ export default function App() {
       customLogoDataUrl: localLogo,
     };
 
-    const localDraft = loadActiveDraft(user.id);
     const localSavedQuotations = loadSavedQuotations(user.id);
     const localSavedClients = loadSavedClients(user.id);
 
     const todayStr = formatSlashDate(new Date());
-    let initialDoc: QuotationDocument;
-    if (options?.initialQuotation) {
-      initialDoc = options.initialQuotation;
-    } else if (localDraft) {
-      initialDoc = {
-        ...localDraft,
-        seller: {
-          ...mergedSeller,
-          ...localDraft.seller,
-          customLogoDataUrl: localLogo,
-        },
-        meta: {
-          ...localDraft.meta,
-          date: todayStr,
-        },
-      };
-    } else if (!options?.isNewAccount && bundle.activeQuotationId === '') {
-      initialDoc = createBlankQuotation(mergedSeller, bundle.nextQuotationNo);
-    } else {
-      initialDoc = createSampleQuotation(mergedSeller, bundle.nextQuotationNo);
-    }
+    const initialDoc: QuotationDocument =
+      options?.initialQuotation ||
+      createBlankQuotation(mergedSeller, bundle.nextQuotationNo);
 
     hasEditedCurrentDocRef.current = false;
     lastKnownTodayRef.current = todayStr;
     customDateOverrideRef.current = Boolean(
       options?.initialQuotation?.meta.date && options.initialQuotation.meta.date !== todayStr
     );
-    initialRemoteDraftCheckedStaffRef.current = null;
     lastSyncedSellerSigRef.current = buildSellerSyncSignature(mergedSeller);
 
     upsertLocalAccount(user);
@@ -485,6 +463,7 @@ export default function App() {
 
     saveSellerProfile(user.id, mergedSeller);
     saveNextQuotationNumber(user.id, bundle.nextQuotationNo);
+    saveActiveDraft(user.id, initialDoc);
 
     setActiveUser(user);
     setWorkspaceUserId(user.id);
@@ -591,7 +570,6 @@ export default function App() {
               saveNextQuotationNumber(matched.account.id, matched.nextQuotationNo);
 
               if (
-                matched.activeQuotationId === '' &&
                 !hasEditedCurrentDocRef.current &&
                 !hasMeaningfulQuotationContent(quotationRef.current) &&
                 quotationRef.current.meta.quotationNo !== matched.nextQuotationNo
@@ -717,62 +695,6 @@ export default function App() {
 
       setSavedQuotations(mergedDocs);
       saveQuotationsList(staffId, mergedDocs);
-
-      if (initialRemoteDraftCheckedStaffRef.current !== staffId) {
-        initialRemoteDraftCheckedStaffRef.current = staffId;
-        if (summaries.length > 0 && !hasEditedCurrentDocRef.current) {
-          const bundle = cloudStaffBundlesRef.current.find((b) => b.account.id === staffId);
-          const hasExplicitBlankState = bundle !== undefined && bundle.activeQuotationId === '';
-          const targetSummary = hasExplicitBlankState
-            ? undefined
-            : (bundle?.activeQuotationId
-                ? summaries.find((s) => s.id === bundle.activeQuotationId)
-                : undefined) || summaries[0];
-
-          const localDraft = loadActiveDraft(staffId);
-          const localDraftEmpty = !localDraft || !hasMeaningfulQuotationContent(localDraft);
-          const remoteNewerThanLocal =
-            targetSummary &&
-            localDraft &&
-            new Date(targetSummary.updatedAt).getTime() >
-              new Date(localDraft.updatedAt).getTime() + 1500;
-
-          if (targetSummary && (localDraftEmpty || remoteNewerThanLocal)) {
-            const docIdBeforeFetch = quotationRef.current.id;
-            try {
-              const fullDoc = await fetchQuotationWithItemsFromCloud(
-                ownerUid,
-                staffId,
-                targetSummary
-              );
-              if (
-                isCancelled ||
-                hasEditedCurrentDocRef.current ||
-                quotationRef.current.id !== docIdBeforeFetch
-              ) {
-                return;
-              }
-
-              const todayStr = formatSlashDate(new Date());
-              lastKnownTodayRef.current = todayStr;
-              customDateOverrideRef.current = false;
-              const finalDoc: QuotationDocument = {
-                ...fullDoc,
-                meta: {
-                  ...fullDoc.meta,
-                  date: todayStr,
-                },
-              };
-
-              quotationRef.current = finalDoc;
-              setQuotation(finalDoc);
-              saveActiveDraft(staffId, finalDoc);
-            } catch {
-              // Keep existing draft if fetching items fails momentarily
-            }
-          }
-        }
-      }
     },
     {
       onMetadata: handleListenerMetadata,
@@ -1262,7 +1184,6 @@ export default function App() {
       },
     };
 
-    initialRemoteDraftCheckedStaffRef.current = activeUser.id;
     hasEditedCurrentDocRef.current = false;
     quotationRef.current = freshDoc;
     setNextQuotationNo(nextNo);
@@ -1368,71 +1289,21 @@ export default function App() {
     return fetchQuotationWithItemsFromCloud(cloudUser.uid, activeUser.id, fallbackSummary);
   };
 
-  const handleLoadSavedQuotation = async (doc: QuotationDocument) => {
-    if (!activeUser) return;
-    try {
-      const fullDoc = await resolveFullQuotationDoc(doc);
-      const todayStr = formatSlashDate(new Date());
-      lastKnownTodayRef.current = todayStr;
-      customDateOverrideRef.current = Boolean(fullDoc.meta.date && fullDoc.meta.date !== todayStr);
-      initialRemoteDraftCheckedStaffRef.current = activeUser.id;
-      hasEditedCurrentDocRef.current = false;
-      quotationRef.current = fullDoc;
-      setQuotation(fullDoc);
-      goToStep(1);
-      if (cloudUser) {
-        void runTrackedCloudWrite(() =>
-          updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-            activeQuotationId: toSafeFirestoreId(fullDoc.id, 'qt'),
-          })
+  const handleInspectSavedQuotation = async (
+    docToInspect: QuotationDocument
+  ): Promise<QuotationDocument> => {
+    const fullDoc = await resolveFullQuotationDoc(docToInspect);
+    if (activeUser && fullDoc.items.length > 0 && docToInspect.items.length === 0) {
+      const safeTargetId = toSafeFirestoreId(fullDoc.id, 'qt');
+      setSavedQuotations((prev) => {
+        const next = prev.map((q) =>
+          toSafeFirestoreId(q.id, 'qt') === safeTargetId ? fullDoc : q
         );
-      }
-      showToast(`Loaded Quotation #${fullDoc.meta.quotationNo}`);
-    } catch {
-      showToast('Could not load quotation items.', 'error');
+        saveQuotationsList(activeUser.id, next);
+        return next;
+      });
     }
-  };
-
-  const handleDuplicateSavedQuotation = async (doc: QuotationDocument) => {
-    if (!activeUser) return;
-    try {
-      const fullDoc = await resolveFullQuotationDoc(doc);
-      const bumpedNo = incrementQuotationNumber(fullDoc.meta.quotationNo);
-      const todayStr = formatSlashDate(new Date());
-      lastKnownTodayRef.current = todayStr;
-      customDateOverrideRef.current = false;
-      const duplicated: QuotationDocument = {
-        ...fullDoc,
-        id: `qt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        updatedAt: new Date().toISOString(),
-        meta: {
-          ...fullDoc.meta,
-          quotationNo: bumpedNo,
-          date: todayStr,
-        },
-        items: fullDoc.items.map((it, idx) => ({
-          ...it,
-          id: `item-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-        })),
-      };
-      initialRemoteDraftCheckedStaffRef.current = activeUser.id;
-      hasEditedCurrentDocRef.current = true;
-      setNextQuotationNo(bumpedNo);
-      saveNextQuotationNumber(activeUser.id, bumpedNo);
-      quotationRef.current = duplicated;
-      setQuotation(duplicated);
-      if (cloudUser) {
-        void runTrackedCloudWrite(() =>
-          updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-            nextQuotationNo: bumpedNo,
-          })
-        );
-      }
-      goToStep(1);
-      showToast(`Prepared Quotation #${bumpedNo} — saves when exported`);
-    } catch {
-      showToast('Could not duplicate quotation.', 'error');
-    }
+    return fullDoc;
   };
 
   const handleDeleteSavedQuotation = (id: string) => {
@@ -1452,25 +1323,29 @@ export default function App() {
     showToast('Removed saved quotation');
   };
 
-  const handleLoadSampleQuotation = () => {
+  const handleResetQuotationToZero = () => {
     if (!activeUser) return;
-    const sampleNo = activeUser.startingQuotationNo || '1';
-    const sampleDoc = createSampleQuotation(sellerDefaults, sampleNo);
-    lastKnownTodayRef.current = formatSlashDate(new Date());
+    const resetNo = '0';
+    const todayStr = formatSlashDate(new Date());
+    lastKnownTodayRef.current = todayStr;
     customDateOverrideRef.current = false;
-    initialRemoteDraftCheckedStaffRef.current = activeUser.id;
+    const resetDoc = createBlankQuotation(sellerDefaults, resetNo);
     hasEditedCurrentDocRef.current = false;
-    quotationRef.current = sampleDoc;
-    setQuotation(sampleDoc);
+    setNextQuotationNo(resetNo);
+    saveNextQuotationNumber(activeUser.id, resetNo);
+    quotationRef.current = resetDoc;
+    setQuotation(resetDoc);
+    saveActiveDraft(activeUser.id, resetDoc);
     if (cloudUser) {
       void runTrackedCloudWrite(() =>
         updateStaffProfileSettingsInCloud(cloudUser.uid, activeUser.id, {
-          activeQuotationId: toSafeFirestoreId(sampleDoc.id, 'qt'),
+          nextQuotationNo: resetNo,
+          activeQuotationId: '',
         })
       );
     }
     goToStep(1);
-    showToast(`Loaded sample Quotation #${sampleNo}`);
+    showToast('Quotation reset — starting from #0');
   };
 
   const handleSaveClientPreset = (client: ClientDetails) => {
@@ -2069,7 +1944,7 @@ export default function App() {
               savedClients={savedClients}
               onSaveClientPreset={handleSaveClientPreset}
               onOpenDrawer={openDrawer}
-              onLoadSampleQuotation={handleLoadSampleQuotation}
+              onResetQuotationToZero={handleResetQuotationToZero}
               onAutoSaveCompanyDefaults={handleAutoSaveCompanyDefaults}
               onSaveCompanyDefaults={handleSaveCompanyDefaults}
               onResetCompanyDefaults={handleResetCompanyDefaults}
@@ -2177,8 +2052,7 @@ export default function App() {
           initialSection={drawerSection}
           onClose={() => setDrawerOpen(false)}
           savedQuotations={savedQuotations}
-          onLoadSavedQuotation={(doc) => void handleLoadSavedQuotation(doc)}
-          onDuplicateSavedQuotation={(doc) => void handleDuplicateSavedQuotation(doc)}
+          onInspectSavedQuotation={handleInspectSavedQuotation}
           onDeleteSavedQuotation={handleDeleteSavedQuotation}
           savedClients={savedClients}
           currentClient={quotation.client}
