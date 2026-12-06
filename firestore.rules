@@ -55,6 +55,7 @@ service cloud.firestore {
           'companyArabicPrimary',
           'companyArabicSecondary',
           'phone',
+          'trn',
           'addressLine1',
           'addressLine2',
           'addressArabicLine1',
@@ -70,6 +71,7 @@ service cloud.firestore {
         && s.companyArabicPrimary is string && s.companyArabicPrimary.size() <= 120
         && s.companyArabicSecondary is string && s.companyArabicSecondary.size() <= 120
         && s.phone is string && s.phone.size() <= 40
+        && (!('trn' in s) || (s.trn is string && s.trn.size() <= 40))
         && s.addressLine1 is string && s.addressLine1.size() <= 160
         && s.addressLine2 is string && s.addressLine2.size() <= 160
         && s.addressArabicLine1 is string && s.addressArabicLine1.size() <= 160
@@ -120,12 +122,13 @@ service cloud.firestore {
 
     function isValidClientPreset(data, ownerUid, staffId, clientId) {
       return data.keys().hasAll(['id', 'ownerUid', 'staffId', 'name', 'address', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'staffId', 'name', 'address', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'staffId', 'name', 'address', 'trn', 'createdAt', 'updatedAt'])
         && isValidId(data.id) && data.id == clientId
         && isValidId(data.ownerUid) && data.ownerUid == ownerUid && data.ownerUid == request.auth.uid
         && isValidId(data.staffId) && data.staffId == staffId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
         && data.address is string && data.address.size() <= 400
+        && (!('trn' in data) || (data.trn is string && data.trn.size() <= 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -137,7 +140,7 @@ service cloud.firestore {
           'seller', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'staffId', 'quotationNo', 'date', 'clientName', 'clientAddress',
+          'id', 'ownerUid', 'staffId', 'quotationNo', 'date', 'clientName', 'clientAddress', 'clientTrn',
           'discount', 'deliveryCharges', 'vatPercent', 'subtotal', 'grandTotal', 'itemCount',
           'seller', 'createdAt', 'updatedAt'
         ])
@@ -148,6 +151,7 @@ service cloud.firestore {
         && data.date is string && data.date.size() <= 32
         && data.clientName is string && data.clientName.size() <= 180
         && data.clientAddress is string && data.clientAddress.size() <= 400
+        && (!('clientTrn' in data) || (data.clientTrn is string && data.clientTrn.size() <= 40))
         && data.discount is number && data.discount >= 0
         && data.deliveryCharges is number && data.deliveryCharges >= 0
         && data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100
@@ -207,6 +211,7 @@ service cloud.firestore {
         && data.date is string && data.date.size() <= 32
         && data.clientName is string && data.clientName.size() <= 180
         && data.clientAddress is string && data.clientAddress.size() <= 400
+        && (!('clientTrn' in data) || (data.clientTrn is string && data.clientTrn.size() <= 40))
         && data.discount is number && data.discount >= 0
         && data.deliveryCharges is number && data.deliveryCharges >= 0
         && data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100
@@ -312,7 +317,7 @@ service cloud.firestore {
             && incoming().updatedAt == request.time
             && parentWorkspaceExists(ownerUid)
             && parentStaffExists(ownerUid, staffId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'updatedAt']);
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'trn', 'updatedAt']);
           allow delete: if isValidId(ownerUid) && isValidId(staffId) && isValidId(clientId)
             && isOwner(ownerUid)
             && parentWorkspaceExists(ownerUid)
@@ -343,7 +348,7 @@ service cloud.firestore {
             && parentWorkspaceExists(ownerUid)
             && parentStaffExists(ownerUid, staffId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'quotationNo', 'date', 'clientName', 'clientAddress',
+              'quotationNo', 'date', 'clientName', 'clientAddress', 'clientTrn',
               'discount', 'deliveryCharges', 'vatPercent',
               'subtotal', 'grandTotal', 'itemCount', 'seller', 'updatedAt'
             ]);
@@ -403,7 +408,7 @@ service cloud.firestore {
         && docId == 'quotationCounter'
         && incoming().currentNumber is number
         && incoming().currentNumber >= 1
-        && incoming().currentNumber >= existing().currentNumber
+        && incoming().currentNumber <= 9999999
         && incoming().updatedAt is timestamp;
       allow delete: if false;
     }

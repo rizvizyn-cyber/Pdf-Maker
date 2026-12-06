@@ -9,6 +9,8 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  CopyPlus,
+  Download,
   Eye,
   FileText,
   FolderOpen,
@@ -16,6 +18,7 @@ import {
   MapPin,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   UserCheck,
   Users,
@@ -40,7 +43,12 @@ interface SavedDrawerProps {
   onClose: () => void;
   savedQuotations: QuotationDocument[];
   onInspectSavedQuotation: (doc: QuotationDocument) => Promise<QuotationDocument>;
+  onDuplicateSavedQuotation?: (doc: QuotationDocument) => Promise<void> | void;
+  onExportSavedPdf?: (doc: QuotationDocument) => Promise<void>;
+  isExportingSavedPdf?: boolean;
   onDeleteSavedQuotation: (id: string) => void;
+  isAdmin: boolean;
+  onAdminClearAllHistory?: () => Promise<void>;
   savedClients: SavedClientPreset[];
   currentClient: ClientDetails;
   onSaveClientPreset: (client: ClientDetails) => void;
@@ -59,7 +67,12 @@ export function SavedDrawer({
   onClose,
   savedQuotations,
   onInspectSavedQuotation,
+  onDuplicateSavedQuotation,
+  onExportSavedPdf,
+  isExportingSavedPdf = false,
   onDeleteSavedQuotation,
+  isAdmin,
+  onAdminClearAllHistory,
   savedClients,
   currentClient,
   onSaveClientPreset,
@@ -76,6 +89,8 @@ export function SavedDrawer({
   const [inspectedDoc, setInspectedDoc] = useState<QuotationDocument | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [isClearingAll, setIsClearingAll] = useState(false);
   const pendingSet = useMemo(() => new Set(pendingSyncIds), [pendingSyncIds]);
 
   useEffect(() => {
@@ -85,6 +100,8 @@ export function SavedDrawer({
       setInspectedDoc(null);
       setIsLoadingDetail(false);
       setDetailError(null);
+      setConfirmClearAll(false);
+      setIsClearingAll(false);
     }
   }, [isOpen, initialSection]);
 
@@ -129,7 +146,10 @@ export function SavedDrawer({
       (doc) =>
         doc.meta.quotationNo.toLowerCase().includes(q) ||
         doc.client.name.toLowerCase().includes(q) ||
-        doc.meta.date.toLowerCase().includes(q)
+        (doc.client.trn || '').toLowerCase().includes(q) ||
+        doc.client.address.toLowerCase().includes(q) ||
+        doc.meta.date.toLowerCase().includes(q) ||
+        (doc.staffName || '').toLowerCase().includes(q)
     );
   }, [savedQuotations, query]);
 
@@ -139,7 +159,8 @@ export function SavedDrawer({
     return savedClients.filter(
       (preset) =>
         preset.client.name.toLowerCase().includes(q) ||
-        preset.client.address.toLowerCase().includes(q)
+        preset.client.address.toLowerCase().includes(q) ||
+        (preset.client.trn || '').toLowerCase().includes(q)
     );
   }, [savedClients, query]);
 
@@ -315,6 +336,46 @@ export function SavedDrawer({
                     </button>
                   </div>
 
+                  {section === 'quotations' && isAdmin && savedQuotations.length > 0 && onAdminClearAllHistory && (
+                    confirmClearAll ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isClearingAll}
+                          onClick={async () => {
+                            setIsClearingAll(true);
+                            try {
+                              await onAdminClearAllHistory();
+                              setConfirmClearAll(false);
+                            } finally {
+                              setIsClearingAll(false);
+                            }
+                          }}
+                          className="rounded-lg bg-red-600 hover:bg-red-700 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {isClearingAll ? 'Clearing...' : 'Confirm Clear & #1'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isClearingAll}
+                          onClick={() => setConfirmClearAll(false)}
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAll(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-2.5 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Clear History &amp; Reset #1
+                      </button>
+                    )
+                  )}
+
                   {section === 'clients' && (
                     <motion.button
                       whileTap={{ scale: 0.97 }}
@@ -337,8 +398,8 @@ export function SavedDrawer({
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder={
                       section === 'quotations'
-                        ? 'Search by quotation no., company/client, or date...'
-                        : 'Search by client name or address...'
+                        ? 'Search quotation #, client, TRN, staff, or date...'
+                        : 'Search client name, TRN, or address...'
                     }
                     className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#0A1238] dark:focus:border-[#FF5E00] focus:outline-none focus:ring-2 focus:ring-[#0A1238]/15 dark:focus:ring-[#FF5E00]/20"
                   />
@@ -359,7 +420,7 @@ export function SavedDrawer({
                     className="space-y-4"
                   >
                     {/* Read-Only Detail Top Bar */}
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <motion.button
                         whileTap={{ scale: 0.97 }}
                         type="button"
@@ -373,18 +434,45 @@ export function SavedDrawer({
                         Back to History
                       </motion.button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const deleteId = inspectedDoc.id;
-                          setInspectedDoc(null);
-                          onDeleteSavedQuotation(deleteId);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-2.5 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Delete
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onDuplicateSavedQuotation && !isLoadingDetail && !detailError && (
+                          <motion.button
+                            whileTap={{ scale: 0.97 }}
+                            type="button"
+                            onClick={() => void onDuplicateSavedQuotation(inspectedDoc)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                          >
+                            <CopyPlus className="w-3.5 h-3.5 text-[#FF5E00]" />
+                            Reuse as New
+                          </motion.button>
+                        )}
+                        {onExportSavedPdf && !isLoadingDetail && !detailError && (
+                          <motion.button
+                            whileTap={{ scale: 0.97 }}
+                            type="button"
+                            disabled={isExportingSavedPdf}
+                            onClick={() => void onExportSavedPdf(inspectedDoc)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-60 transition-colors cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            {isExportingSavedPdf ? 'Exporting...' : 'Download PDF'}
+                          </motion.button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const deleteId = inspectedDoc.id;
+                              setInspectedDoc(null);
+                              onDeleteSavedQuotation(deleteId);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-2.5 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Quotation Header Summary Card */}
@@ -435,6 +523,11 @@ export function SavedDrawer({
                               {inspectedDoc.client.name || 'Unnamed Company / Client'}
                             </span>
                           </div>
+                          {inspectedDoc.client.trn && (
+                            <div className="text-[11px] font-mono-tabular text-slate-600 dark:text-slate-300 pl-5">
+                              TRN: {inspectedDoc.client.trn}
+                            </div>
+                          )}
                           {inspectedDoc.client.address && (
                             <div className="text-slate-500 dark:text-slate-400 flex items-start gap-1.5">
                               <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-70" />
@@ -705,14 +798,16 @@ export function SavedDrawer({
                                   <Eye className="w-3.5 h-3.5" />
                                   Open
                                 </motion.button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteSavedQuotation(doc.id)}
-                                  title="Delete quotation"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteSavedQuotation(doc.id)}
+                                    title="Delete quotation (Admin)"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
@@ -755,6 +850,11 @@ export function SavedDrawer({
                               <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                                 {preset.client.address || 'No address saved'}
                               </div>
+                              {preset.client.trn && (
+                                <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
+                                  TRN: {preset.client.trn}
+                                </div>
+                              )}
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">

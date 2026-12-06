@@ -8,6 +8,7 @@ import {
   Lock,
   LogIn,
   Moon,
+  ShieldCheck,
   Sun,
   Trash2,
   UserCheck,
@@ -15,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { UserAccount } from '../types/invoice';
-import { hasLegacyWorkspaceData } from '../utils/accountStorage';
+import { hasLegacyWorkspaceData, isUserAdmin } from '../utils/accountStorage';
 
 type AuthTab = 'signin' | 'create';
 
@@ -242,11 +243,21 @@ export function AccountModal({
             <div className="flex items-center gap-2 min-w-0">
               <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <div className="min-w-0">
-                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {activeUser.name}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {activeUser.name}
+                  </span>
+                  {isUserAdmin(activeUser) && (
+                    <span className="inline-flex items-center gap-0.5 rounded-md bg-[#FF5E00] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shrink-0">
+                      <ShieldCheck className="w-2.5 h-2.5" />
+                      Admin
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  Active workspace
+                  {isUserAdmin(activeUser)
+                    ? 'Admin workspace (can edit Quotation # & delete history)'
+                    : 'Active workspace'}
                 </div>
               </div>
             </div>
@@ -348,6 +359,11 @@ export function AccountModal({
                       <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {acc.name}
                       </span>
+                      {isUserAdmin(acc) && (
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-[#FF5E00]/15 text-[#FF5E00] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                          Admin
+                        </span>
+                      )}
                     </button>
 
                     {isConfirmingDelete ? (

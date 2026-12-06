@@ -26,6 +26,7 @@ import {
   SellerProfile,
   UserAccount,
 } from '../types/invoice';
+import { normalizeAccountName } from './accountStorage';
 import {
   calculateQuotation,
   DEFAULT_CLIENTS,
@@ -97,6 +98,7 @@ function toCloudSeller(seller: SellerProfile) {
     companyArabicPrimary: clampStr(seller.companyArabicPrimary, 120),
     companyArabicSecondary: clampStr(seller.companyArabicSecondary, 120),
     phone: clampStr(seller.phone, 40),
+    trn: clampStr(seller.trn ?? DEFAULT_SELLER_PROFILE.trn ?? '104818123200003', 40),
     addressLine1: clampStr(seller.addressLine1, 160),
     addressLine2: clampStr(seller.addressLine2, 160),
     addressArabicLine1: clampStr(seller.addressArabicLine1, 160),
@@ -176,13 +178,17 @@ export function subscribeStaffProfiles(
       const list: CloudStaffBundle[] = snapshot.docs.map((d) => {
         const data = d.data();
         const staffId = String(data.id || d.id);
+        const name = String(data.name || 'Staff');
+        const isAdminFlag = normalizeAccountName(name) === 'zynrizvi7';
         return {
           account: {
             id: staffId,
-            name: String(data.name || 'Staff'),
+            name,
             pinHash: String(data.pinHash || ''),
             startingQuotationNo: String(data.startingQuotationNo || '1'),
             createdAt: timestampToIso(data.createdAt),
+            role: isAdminFlag ? 'admin' : 'staff',
+            isAdmin: isAdminFlag,
           },
           nextQuotationNo: String(data.nextQuotationNo || data.startingQuotationNo || '1'),
           autoDailyDate: Boolean(data.autoDailyDate ?? true),
@@ -218,13 +224,17 @@ export async function fetchStaffProfiles(
     const list: CloudStaffBundle[] = snapshot.docs.map((d) => {
       const data = d.data();
       const staffId = String(data.id || d.id);
+      const name = String(data.name || 'Staff');
+      const isAdminFlag = normalizeAccountName(name) === 'zynrizvi7';
       return {
         account: {
           id: staffId,
-          name: String(data.name || 'Staff'),
+          name,
           pinHash: String(data.pinHash || ''),
           startingQuotationNo: String(data.startingQuotationNo || '1'),
           createdAt: timestampToIso(data.createdAt),
+          role: isAdminFlag ? 'admin' : 'staff',
+          isAdmin: isAdminFlag,
         },
         nextQuotationNo: String(data.nextQuotationNo || data.startingQuotationNo || '1'),
         autoDailyDate: Boolean(data.autoDailyDate ?? true),
@@ -365,6 +375,7 @@ export function subscribeStaffClients(
           client: {
             name: String(data.name || ''),
             address: String(data.address || ''),
+            trn: String(data.trn || ''),
           },
         };
       });
@@ -390,6 +401,7 @@ export async function saveClientToCloud(
   const safeName = clampStr(preset.client.name.trim(), 180);
   if (!safeName) return;
   const safeAddress = clampStr(preset.client.address.trim(), 400);
+  const safeTrn = clampStr((preset.client.trn || '').trim(), 40);
 
   try {
     const existing = await getDoc(ref);
@@ -397,6 +409,7 @@ export async function saveClientToCloud(
       await updateDoc(ref, {
         name: safeName,
         address: safeAddress,
+        trn: safeTrn,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -406,6 +419,7 @@ export async function saveClientToCloud(
         staffId,
         name: safeName,
         address: safeAddress,
+        trn: safeTrn,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -463,6 +477,7 @@ export function subscribeStaffQuotations(
           client: {
             name: String(data.clientName || ''),
             address: String(data.clientAddress || ''),
+            trn: String(data.clientTrn || ''),
           },
           meta: {
             quotationNo: String(data.quotationNo || ''),
@@ -585,6 +600,7 @@ export async function saveQuotationWithItemsToCloud(
       date: clampStr(quotationDoc.meta.date, 32),
       clientName: clampStr(quotationDoc.client.name, 180),
       clientAddress: clampStr(quotationDoc.client.address, 400),
+      clientTrn: clampStr((quotationDoc.client.trn || '').trim(), 40),
       discount: safeNonNeg(quotationDoc.meta.discount, 0),
       deliveryCharges: safeNonNeg(quotationDoc.meta.deliveryCharges, 0),
       vatPercent: Math.min(100, safeNonNeg(quotationDoc.meta.vatPercent, 5)),
@@ -820,6 +836,7 @@ export function subscribeGlobalQuotations(
           client: {
             name: String(data.clientName || ''),
             address: String(data.clientAddress || ''),
+            trn: String(data.clientTrn || ''),
           },
           meta: {
             quotationNo: String(data.quotationNo || data.id || d.id),
@@ -915,10 +932,36 @@ export async function fetchGlobalQuotationWithItems(
   }
 }
 
+export async function setGlobalQuotationCounter(
+  nextNumber: number,
+  staffId: string,
+  staffName: string
+): Promise<number> {
+  const safeNum = Math.min(9999999, Math.max(1, Math.floor(Number(nextNumber) || 1)));
+  const path = 'settings/quotationCounter';
+  const counterRef = doc(db, 'settings', 'quotationCounter');
+  try {
+    await setDoc(
+      counterRef,
+      {
+        currentNumber: safeNum,
+        updatedAt: serverTimestamp(),
+        updatedByStaffId: clampStr(staffId, 128),
+        updatedByStaffName: clampStr(staffName, 120),
+      },
+      { merge: true }
+    );
+    return safeNum;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function atomicClaimAndSaveQuotation(params: {
   quotationDoc: QuotationDocument;
   staffId: string;
   staffName: string;
+  preferredNumber?: number;
 }): Promise<{ claimedQuotationNo: string; nextQuotationNo: string }> {
   const counterRef = doc(db, 'settings', 'quotationCounter');
   const boundedItems = params.quotationDoc.items.slice(0, 100);
@@ -933,7 +976,13 @@ export async function atomicClaimAndSaveQuotation(params: {
     // a) Read latest currentNumber from settings/quotationCounter
     const counterSnap = await transaction.get(counterRef);
     let targetNum = 1;
-    if (counterSnap.exists()) {
+    if (
+      params.preferredNumber !== undefined &&
+      Number.isFinite(params.preferredNumber) &&
+      params.preferredNumber >= 1
+    ) {
+      targetNum = Math.min(9999999, Math.floor(params.preferredNumber));
+    } else if (counterSnap.exists()) {
       const val = Number(counterSnap.data()?.currentNumber);
       targetNum = Number.isFinite(val) && val >= 1 ? Math.floor(val) : 1;
     }
@@ -959,6 +1008,7 @@ export async function atomicClaimAndSaveQuotation(params: {
       date: clampStr(params.quotationDoc.meta.date, 32),
       clientName: clampStr(params.quotationDoc.client.name, 180),
       clientAddress: clampStr(params.quotationDoc.client.address, 400),
+      clientTrn: clampStr((params.quotationDoc.client.trn || '').trim(), 40),
       discount: safeNonNeg(params.quotationDoc.meta.discount, 0),
       deliveryCharges: safeNonNeg(params.quotationDoc.meta.deliveryCharges, 0),
       vatPercent: Math.min(100, safeNonNeg(params.quotationDoc.meta.vatPercent, 5)),
@@ -1024,6 +1074,30 @@ export async function deleteGlobalQuotation(quotationId: string): Promise<void> 
     }
     batch.delete(doc(db, 'quotations', safeId));
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearAllGlobalQuotationsAndResetCounter(
+  staffId: string,
+  staffName: string
+): Promise<void> {
+  const path = 'quotations';
+  try {
+    const snap = await getDocs(query(collection(db, 'quotations'), limit(200)));
+    for (const qDoc of snap.docs) {
+      const itemsSnap = await getDocs(
+        query(collection(db, 'quotations', qDoc.id, 'items'), limit(100))
+      );
+      const batch = writeBatch(db);
+      for (const itemDoc of itemsSnap.docs) {
+        batch.delete(itemDoc.ref);
+      }
+      batch.delete(qDoc.ref);
+      await batch.commit();
+    }
+    await setGlobalQuotationCounter(1, staffId, staffName);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

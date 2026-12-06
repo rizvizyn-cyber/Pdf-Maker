@@ -151,22 +151,22 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
             )}
 
             {/* Company TRN */}
-            {(seller.trn || '104818123200003').trim() && (
+            {(seller.trn ?? '104818123200003').trim() && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
                 <div
                   style={{
-                    height: '20px',
-                    padding: '0 6px',
-                    borderRadius: '5px',
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '9999px',
                     backgroundColor: navy,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     flexShrink: 0,
                     color: '#ffffff',
-                    fontSize: '10px',
+                    fontSize: '7.5px',
                     fontWeight: 800,
-                    letterSpacing: '0.05em',
+                    letterSpacing: '0.02em',
                   }}
                 >
                   TRN
@@ -181,7 +181,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                     ...wrapTextStyle,
                   }}
                 >
-                  {(seller.trn || '104818123200003').trim()}
+                  {(seller.trn ?? '104818123200003').trim()}
                 </span>
               </div>
             )}
@@ -520,10 +520,10 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
               <div style={{ width: '74px', flexShrink: 0, padding: '9px 4px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 Qty
               </div>
-              <div style={{ width: '92px', flexShrink: 0, padding: '9px 6px', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
+              <div style={{ width: '92px', flexShrink: 0, padding: '9px 10px', textAlign: 'right', borderRight: '1px solid rgba(255,255,255,0.28)' }}>
                 Rate (AED)
               </div>
-              <div style={{ width: '108px', flexShrink: 0, padding: '9px 6px' }}>
+              <div style={{ width: '108px', flexShrink: 0, padding: '9px 10px', textAlign: 'right' }}>
                 Total (AED)
               </div>
             </div>
@@ -536,6 +536,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                   inset: 0,
                   display: 'flex',
                   pointerEvents: 'none',
+                  zIndex: 2,
                 }}
               >
                 <div style={{ width: '56px', flexShrink: 0, borderRight: `1px solid ${borderDark}` }} />
@@ -569,6 +570,7 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       alignItems: 'center',
                       fontSize: rowFontSize,
                       fontVariantNumeric: 'tabular-nums',
+                      backgroundColor: lines.length > 1 && idx % 2 === 1 ? '#f8fafc' : 'transparent',
                       borderBottom: lines.length > 1 ? `1px solid #e2e8f0` : 'none',
                       minHeight: rowMinHeight,
                     }}
@@ -642,8 +644,8 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         width: '92px',
                         flexShrink: 0,
-                        padding: `${rowPadY} 8px`,
-                        textAlign: 'center',
+                        padding: `${rowPadY} 10px`,
+                        textAlign: 'right',
                         fontWeight: 600,
                         color: '#0f172a',
                       }}
@@ -654,8 +656,8 @@ export const InvoiceSheet = React.forwardRef<HTMLDivElement, InvoiceSheetProps>(
                       style={{
                         width: '108px',
                         flexShrink: 0,
-                        padding: `${rowPadY} 8px`,
-                        textAlign: 'center',
+                        padding: `${rowPadY} 10px`,
+                        textAlign: 'right',
                         fontWeight: 700,
                         color: '#0f172a',
                       }}

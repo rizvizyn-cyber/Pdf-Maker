@@ -112,13 +112,15 @@ export function formatWhatsAppSummary(doc: QuotationDocument): string {
 export interface WhatsAppShareOutcome {
   status: 'native-shared' | 'cancelled' | 'downloaded-fallback';
   filename: string;
+  file: File;
+  blob: Blob;
 }
 
 export async function shareQuotationOnWhatsApp(
   element: HTMLElement,
   doc: QuotationDocument
 ): Promise<WhatsAppShareOutcome> {
-  const { pdf, file, filename } = await buildQuotationPdf(
+  const { pdf, blob, file, filename } = await buildQuotationPdf(
     element,
     doc.client.name,
     doc.meta.quotationNo
@@ -133,21 +135,25 @@ export async function shareQuotationOnWhatsApp(
   ) {
     try {
       if (navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.clipboard?.writeText(summary);
+        } catch {
+          // Ignore clipboard write failure before share
+        }
         await navigator.share({
           files: [file],
           title: `${doc.seller.documentTitle || 'Quotation'} #${doc.meta.quotationNo}`,
-          text: summary,
         });
-        return { status: 'native-shared', filename };
+        return { status: 'native-shared', filename, file, blob };
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        return { status: 'cancelled', filename };
+        return { status: 'cancelled', filename, file, blob };
       }
       // Fall through to PDF download + WhatsApp handoff modal
     }
   }
 
   pdf.save(filename);
-  return { status: 'downloaded-fallback', filename };
+  return { status: 'downloaded-fallback', filename, file, blob };
 }

@@ -142,6 +142,10 @@
           "type": "string",
           "maxLength": 400
         },
+        "trn": {
+          "type": "string",
+          "maxLength": 40
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -191,6 +195,10 @@
         "clientAddress": {
           "type": "string",
           "maxLength": 400
+        },
+        "clientTrn": {
+          "type": "string",
+          "maxLength": 40
         },
         "discount": {
           "type": "number"
@@ -364,6 +372,10 @@
         "clientAddress": {
           "type": "string",
           "maxLength": 400
+        },
+        "clientTrn": {
+          "type": "string",
+          "maxLength": 40
         },
         "discount": {
           "type": "number"

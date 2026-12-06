@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Copy, ExternalLink, FileCheck2, MessageCircle, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  FileCheck2,
+  MessageCircle,
+  Share2,
+  X,
+} from 'lucide-react';
 
 interface WhatsAppModalProps {
   isOpen: boolean;
@@ -8,6 +18,8 @@ interface WhatsAppModalProps {
   filename: string;
   quotationNo: string;
   initialMessage: string;
+  pdfFile?: File | null;
+  pdfBlob?: Blob | null;
   cloudPhone?: string;
   onCloudPhoneSave?: (phone: string) => void;
   onClose: () => void;
@@ -23,6 +35,8 @@ export function WhatsAppModal({
   filename,
   quotationNo,
   initialMessage,
+  pdfFile = null,
+  pdfBlob = null,
   cloudPhone = '',
   onCloudPhoneSave,
   onClose,
@@ -36,6 +50,37 @@ export function WhatsAppModal({
   });
   const [message, setMessage] = useState(initialMessage);
   const [copied, setCopied] = useState(false);
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+
+  const pdfUrl = useMemo(() => {
+    if (!isOpen || !pdfBlob) return null;
+    return URL.createObjectURL(pdfBlob);
+  }, [isOpen, pdfBlob]);
+
+  useEffect(() => {
+    return () => {
+      if (pdfUrl) {
+        URL.revokeObjectURL(pdfUrl);
+      }
+    };
+  }, [pdfUrl]);
+
+  const canNativeSharePdf = useMemo(() => {
+    if (!isOpen || !pdfFile) return false;
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.share !== 'function' ||
+      typeof navigator.canShare !== 'function'
+    ) {
+      return false;
+    }
+    try {
+      return navigator.canShare({ files: [pdfFile] });
+    } catch {
+      return false;
+    }
+  }, [isOpen, pdfFile]);
 
   useEffect(() => {
     try {
@@ -50,6 +95,8 @@ export function WhatsAppModal({
     if (isOpen) {
       setMessage(initialMessage);
       setCopied(false);
+      setShowPdfPreview(false);
+      setShareFeedback(null);
     }
   }, [isOpen, initialMessage]);
 
@@ -88,6 +135,35 @@ export function WhatsAppModal({
     }
   };
 
+  const handleSharePdfDirect = () => {
+    if (!pdfFile || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+      return;
+    }
+    setShareFeedback(null);
+    // Call navigator.share synchronously within click gesture before any async awaits
+    void navigator
+      .share({
+        files: [pdfFile],
+        title: `Quotation #${quotationNo}`,
+      })
+      .then(() => {
+        try {
+          void navigator.clipboard?.writeText(message);
+        } catch {
+          // Ignore
+        }
+        onClose();
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setShareFeedback(
+          'Direct file sharing is blocked in this browser/window. Download the PDF below and attach it in WhatsApp.'
+        );
+      });
+  };
+
+  const fileSizeKb = pdfFile ? Math.max(1, Math.round(pdfFile.size / 1024)) : null;
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -112,11 +188,11 @@ export function WhatsAppModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="relative z-10 w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+            className="relative z-10 w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
           >
-            <div className="h-1 w-full bg-gradient-to-r from-[#0A1238] via-emerald-500 to-[#FF5E00]" />
+            <div className="h-1 w-full bg-gradient-to-r from-[#0A1238] via-emerald-500 to-[#FF5E00] shrink-0" />
             {/* Header */}
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <MessageCircle className="w-5 h-5" />
@@ -126,7 +202,7 @@ export function WhatsAppModal({
                     Send Quotation #{quotationNo} on WhatsApp
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    PDF ready — attach and send in chat
+                    PDF ready{fileSizeKb ? ` (${fileSizeKb} KB)` : ''} — share or attach in chat
                   </p>
                 </div>
               </div>
@@ -141,16 +217,69 @@ export function WhatsAppModal({
             </div>
 
             {/* Body */}
-            <div className="p-5 space-y-4">
-              {/* Downloaded File Notice */}
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-start gap-2.5">
-                <FileCheck2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                <div className="min-w-0 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                  <div className="font-semibold truncate">{filename} saved to your device</div>
-                  <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                    Click &ldquo;Open WhatsApp&rdquo; below and attach this PDF file in the chat.
+            <div className="p-5 space-y-4 overflow-y-auto studio-scroll">
+              {/* PDF File Ready Card */}
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] p-3.5 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <FileCheck2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                    <div className="font-semibold truncate">{filename}</div>
+                    <div className="text-slate-600 dark:text-slate-300 mt-0.5">
+                      {canNativeSharePdf
+                        ? 'Step 1: Tap "Share PDF File" to send the PDF directly to WhatsApp, or download & attach it in chat.'
+                        : 'Step 1: Your PDF is downloaded. WhatsApp Web links only carry text — drag or attach this PDF inside your WhatsApp chat.'}
+                    </div>
                   </div>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {canNativeSharePdf && (
+                    <button
+                      type="button"
+                      onClick={handleSharePdfDirect}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer shadow-xs"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      Share PDF File
+                    </button>
+                  )}
+                  {pdfUrl && (
+                    <a
+                      href={pdfUrl}
+                      download={filename}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/30 dark:border-emerald-500/40 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download PDF
+                    </a>
+                  )}
+                  {pdfUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPdfPreview((p) => !p)}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      {showPdfPreview ? 'Hide PDF' : 'Preview PDF'}
+                    </button>
+                  )}
+                </div>
+
+                {shareFeedback && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                    {shareFeedback}
+                  </p>
+                )}
+
+                {showPdfPreview && pdfUrl && (
+                  <div className="pt-1">
+                    <iframe
+                      src={pdfUrl}
+                      title={filename}
+                      className="w-full h-56 rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Optional WhatsApp Phone Number */}
@@ -209,7 +338,7 @@ export function WhatsAppModal({
             </div>
 
             {/* Footer */}
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end gap-2.5">
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={onClose}
@@ -221,11 +350,13 @@ export function WhatsAppModal({
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={onClose}
+                onClick={() => {
+                  void handleCopyMessage();
+                }}
                 className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
-                Open WhatsApp
+                Open WhatsApp Chat
                 <ExternalLink className="w-3 h-3 opacity-80" />
               </a>
             </div>

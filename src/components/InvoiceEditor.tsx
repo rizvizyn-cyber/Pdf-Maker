@@ -1,10 +1,13 @@
 import React, { useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Building2,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   FolderOpen,
@@ -12,6 +15,8 @@ import {
   MessageCircle,
   Plus,
   Printer,
+  RotateCcw,
+  ShieldCheck,
   Trash2,
   Upload,
   UserCheck,
@@ -51,6 +56,11 @@ interface InvoiceEditorProps {
   isExporting: boolean;
   isSharingWhatsApp: boolean;
   activeUserName: string;
+  isAdmin: boolean;
+  isUpdatingCounter?: boolean;
+  quotationNumberCollision?: boolean;
+  onAdminSetGlobalCounter?: (nextNum: number) => Promise<void>;
+  onResetDraft?: () => void;
   onOpenAccountModal: () => void;
 }
 
@@ -117,9 +127,15 @@ export function InvoiceEditor({
   isExporting,
   isSharingWhatsApp,
   activeUserName,
+  isAdmin,
+  isUpdatingCounter = false,
+  quotationNumberCollision = false,
+  onAdminSetGlobalCounter,
+  onResetDraft,
   onOpenAccountModal,
 }: InvoiceEditorProps) {
   const descriptionInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const [confirmResetDraft, setConfirmResetDraft] = React.useState(false);
 
   const { lines, totals } = useMemo(
     () =>
@@ -226,6 +242,18 @@ export function InvoiceEditor({
     });
   };
 
+  const moveItem = (id: string, delta: -1 | 1) => {
+    onChangeInvoice((prev) => {
+      const idx = prev.items.findIndex((i) => i.id === id);
+      const targetIdx = idx + delta;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= prev.items.length) return prev;
+      const next = [...prev.items];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return { ...prev, items: next };
+    });
+  };
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -290,30 +318,55 @@ export function InvoiceEditor({
             <motion.button
               whileTap={{ scale: 0.97 }}
               type="button"
-              onClick={() => onGoToStep(4)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                step === 4
-                  ? 'border-[#0A1238] dark:border-[#FF5E00] bg-[#0A1238]/[0.07] dark:bg-[#FF5E00]/15 text-[#0A1238] dark:text-[#FF5E00]'
-                  : 'border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5 opacity-75" />
-              Company
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              type="button"
               onClick={onOpenAccountModal}
-              title={`Active Account: ${activeUserName} (Switch / Manage)`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
+              title={`Active Account: ${activeUserName}${isAdmin ? ' (Admin)' : ''} (Switch / Manage)`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all whitespace-nowrap shrink-0 cursor-pointer max-w-[175px]"
             >
               <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="truncate">{activeUserName}</span>
+              {isAdmin && (
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#FF5E00] shrink-0">
+                  Admin
+                </span>
+              )}
             </motion.button>
+            {onResetDraft && (
+              confirmResetDraft ? (
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmResetDraft(false);
+                      onResetDraft();
+                    }}
+                    className="rounded-lg bg-red-600 hover:bg-red-700 px-2 py-1 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    Clear Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetDraft(false)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetDraft(true)}
+                  title="Clear current draft fields and start fresh"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3 opacity-75" />
+                  New Draft
+                </button>
+              )
+            )}
           </div>
 
           <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono-tabular text-slate-500 dark:text-slate-400 min-w-0">
-            <span className="truncate max-w-[90px]">#{invoice.meta.quotationNo || 'Draft'}</span>
+            <span className="truncate max-w-[90px]">#{invoice.meta.quotationNo || '1'}</span>
             <span aria-hidden="true">·</span>
             <span className="font-bold text-[#FF5E00] shrink-0">
               AED {formatCurrency(totals.grandTotal)}
@@ -386,38 +439,119 @@ export function InvoiceEditor({
               className="space-y-5 min-w-0"
             >
               <div className="min-w-0">
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate font-display">
-                  Step 1 · Quotation Details &amp; Pricing
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate font-display">
+                    Step 1 · Quotation Details &amp; Pricing
+                  </h2>
+                  {isAdmin && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#FF5E00]">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Admin Unlocked
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Quotation number and date are automatically assigned, synchronized across all devices, and locked.
+                  {isAdmin
+                    ? 'Admin unlocked: You can edit the Quotation Number or reset the live counter to #1.'
+                    : 'Quotation number and date are automatically assigned, synchronized across all devices, and locked.'}
                 </p>
               </div>
 
               {/* Symmetrical 2-Column Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 min-w-0">
                 <div className="min-w-0">
-                  <label className={labelClass} htmlFor="qt-no">
-                    Quotation No.
-                  </label>
-                  <div className="relative flex items-center min-w-0">
-                    <input
-                      id="qt-no"
-                      type="text"
-                      readOnly
-                      tabIndex={-1}
-                      value={invoice.meta.quotationNo ? `#${invoice.meta.quotationNo}` : '#1'}
-                      aria-readonly="true"
-                      aria-label="Locked Quotation Number"
-                      className={`${inputClass} font-mono-tabular bg-slate-100/80 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 border-slate-300/80 dark:border-slate-700/80 cursor-default pointer-events-none select-none pl-3.5 pr-8`}
-                    />
-                    <div
-                      title="Automatically managed & locked to guarantee sequential unique numbers"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-slate-400 dark:text-slate-500 pointer-events-auto"
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                    </div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-400 truncate" htmlFor="qt-no">
+                      Quotation No.
+                    </label>
+                    {isAdmin && (
+                      <span className="text-[10px] font-semibold text-[#FF5E00] uppercase tracking-wide shrink-0">
+                        Editable (Admin)
+                      </span>
+                    )}
                   </div>
+                  {isAdmin ? (
+                    <div className="space-y-2 min-w-0">
+                      <div className="relative flex items-center min-w-0">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400 font-mono-tabular pointer-events-none">
+                          #
+                        </span>
+                        <input
+                          id="qt-no"
+                          type="text"
+                          inputMode="numeric"
+                          value={invoice.meta.quotationNo}
+                          onChange={(e) => {
+                            const digitsOnly = e.target.value.replace(/[^\d]/g, '').slice(0, 7);
+                            updateMeta('quotationNo', digitsOnly);
+                          }}
+                          placeholder="1"
+                          aria-label="Admin Editable Quotation Number"
+                          className={`${inputClass} font-mono-tabular pl-7 pr-8 border-[#FF5E00]/50 dark:border-[#FF5E00]/60`}
+                        />
+                        <div
+                          title="Admin unlocked — editable quotation number"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-[#FF5E00]"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        </div>
+                      </div>
+                      {quotationNumberCollision && (
+                        <div className="rounded-lg border border-amber-300 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-2 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            #{invoice.meta.quotationNo} is already saved in History. Delete it from History to reuse #{invoice.meta.quotationNo}, or the next free slot will be assigned.
+                          </span>
+                        </div>
+                      )}
+                      {onAdminSetGlobalCounter && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isUpdatingCounter}
+                            onClick={() => {
+                              const parsed = parseInt(invoice.meta.quotationNo, 10);
+                              void onAdminSetGlobalCounter(
+                                Number.isFinite(parsed) && parsed >= 1 ? parsed : 1
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                            {isUpdatingCounter ? 'Saving...' : 'Save Number'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isUpdatingCounter}
+                            onClick={() => void onAdminSetGlobalCounter(1)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Start from #1
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="relative flex items-center min-w-0">
+                      <input
+                        id="qt-no"
+                        type="text"
+                        readOnly
+                        tabIndex={-1}
+                        value={invoice.meta.quotationNo ? `#${invoice.meta.quotationNo}` : '#1'}
+                        aria-readonly="true"
+                        aria-label="Locked Quotation Number"
+                        className={`${inputClass} font-mono-tabular bg-slate-100/80 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 border-slate-300/80 dark:border-slate-700/80 cursor-default pointer-events-none select-none pl-3.5 pr-8`}
+                      />
+                      <div
+                        title="Automatically managed & locked to guarantee sequential unique numbers"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-slate-400 dark:text-slate-500 pointer-events-auto"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -665,22 +799,22 @@ export function InvoiceEditor({
                       <th className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
                         Description
                       </th>
-                      <th className="w-[20%] py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[17%] py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
                         Size / Spec
                       </th>
-                      <th className="w-[60px] py-2.5 px-1 text-center border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[62px] py-2.5 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                         Unit
                       </th>
-                      <th className="w-[52px] py-2.5 px-1 text-right border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[56px] py-2.5 px-1.5 text-right border-r border-slate-200 dark:border-slate-800">
                         Qty
                       </th>
-                      <th className="w-[54px] py-2.5 px-1 text-right border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[72px] py-2.5 px-1.5 text-right border-r border-slate-200 dark:border-slate-800">
                         Rate
                       </th>
-                      <th className="w-[68px] py-2.5 px-1.5 text-right border-r border-slate-200 dark:border-slate-800">
+                      <th className="w-[82px] py-2.5 px-2 text-right border-r border-slate-200 dark:border-slate-800">
                         Total
                       </th>
-                      <th className="w-[44px] py-2.5 px-1 text-center">Act</th>
+                      <th className="w-[70px] py-2.5 px-1 text-center">Act</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -780,7 +914,29 @@ export function InvoiceEditor({
                           </td>
 
                           <td className="px-0.5 py-1">
-                            <div className="flex items-center justify-center">
+                            <div className="flex items-center justify-center gap-0.5">
+                              {lines.length > 1 && (
+                                <div className="flex flex-col">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveItem(item.id, -1)}
+                                    disabled={idx === 0}
+                                    title="Move row up"
+                                    className="p-0.5 rounded text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-25 transition-colors cursor-pointer"
+                                  >
+                                    <ChevronUp className="w-2.5 h-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveItem(item.id, 1)}
+                                    disabled={idx === lines.length - 1}
+                                    title="Move row down"
+                                    className="p-0.5 rounded text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-25 transition-colors cursor-pointer"
+                                  >
+                                    <ChevronDown className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => duplicateItem(item)}
@@ -839,9 +995,32 @@ export function InvoiceEditor({
                         S.No #{idx + 1}
                       </span>
                       <div className="flex items-center gap-1">
+                        {lines.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => moveItem(item.id, -1)}
+                              disabled={idx === 0}
+                              aria-label="Move row up"
+                              className="p-1.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-25"
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveItem(item.id, 1)}
+                              disabled={idx === lines.length - 1}
+                              aria-label="Move row down"
+                              className="p-1.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-25"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => duplicateItem(item)}
+                          aria-label="Duplicate row"
                           className="p-1.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                         >
                           <Copy className="w-3.5 h-3.5" />
@@ -850,6 +1029,7 @@ export function InvoiceEditor({
                           type="button"
                           onClick={() => removeItem(item.id)}
                           disabled={invoice.items.length <= 1}
+                          aria-label="Delete row"
                           className="p-1.5 rounded text-slate-400 hover:text-red-500 disabled:opacity-30"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1179,7 +1359,7 @@ export function InvoiceEditor({
                   <label className={labelClass}>Company Tax Registration Number (TRN)</label>
                   <input
                     type="text"
-                    value={invoice.seller.trn || '104818123200003'}
+                    value={invoice.seller.trn ?? '104818123200003'}
                     onChange={(e) => updateSeller('trn', e.target.value)}
                     className={`${inputClass} font-mono-tabular`}
                   />

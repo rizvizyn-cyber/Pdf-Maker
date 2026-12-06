@@ -47,6 +47,7 @@ import {
   getActiveUser,
   hashPin,
   importLegacyWorkspaceToUser,
+  isUserAdmin,
   loadAccounts,
   normalizeAccountName,
   setActiveUserId,
@@ -54,25 +55,24 @@ import {
 } from './utils/accountStorage';
 import {
   atomicClaimAndSaveQuotation,
+  clearAllGlobalQuotationsAndResetCounter,
   CloudQuotationSummary,
   CloudStaffBundle,
   createStaffProfileInCloud,
   deleteClientFromCloud,
   deleteGlobalQuotation,
-  deleteQuotationWithItemsFromCloud,
   deleteStaffProfileInCloud,
   ensureWorkspaceDoc,
   fetchGlobalQuotationWithItems,
-  fetchQuotationWithItemsFromCloud,
   fetchStaffProfiles,
   migrateSingleLocalAccountToCloudIfEmpty,
   saveClientToCloud,
   saveQuotationWithItemsToCloud,
+  setGlobalQuotationCounter,
   subscribeGlobalQuotationCounter,
   subscribeGlobalQuotations,
   subscribeStaffClients,
   subscribeStaffProfiles,
-  subscribeStaffQuotations,
   toSafeFirestoreId,
   updateStaffProfileSettingsInCloud,
 } from './utils/cloudSync';
@@ -117,6 +117,7 @@ function hasMeaningfulQuotationContent(doc: QuotationDocument): boolean {
   return (
     Boolean(doc.client.name.trim()) ||
     Boolean(doc.client.address.trim()) ||
+    Boolean(doc.client.trn?.trim()) ||
     doc.items.some(
       (it) =>
         Boolean(it.description.trim()) ||
@@ -204,17 +205,24 @@ export default function App() {
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
   const [fitScale, setFitScale] = useState<number>(0.62);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingSavedPdf, setIsExportingSavedPdf] = useState(false);
+  const [savedExportDoc, setSavedExportDoc] = useState<QuotationDocument | null>(null);
   const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
+  const [isUpdatingCounter, setIsUpdatingCounter] = useState(false);
   const [whatsAppModal, setWhatsAppModal] = useState<{
     isOpen: boolean;
     filename: string;
     quotationNo: string;
     message: string;
+    pdfFile: File | null;
+    pdfBlob: Blob | null;
   }>({
     isOpen: false,
     filename: '',
     quotationNo: '',
     message: '',
+    pdfFile: null,
+    pdfBlob: null,
   });
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -230,6 +238,7 @@ export default function App() {
 
   const previewViewportRef = useRef<HTMLDivElement | null>(null);
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
+  const savedExportSheetRef = useRef<HTMLDivElement | null>(null);
   const hasEditedCurrentDocRef = useRef<boolean>(false);
   const manualAuthInProgressRef = useRef<boolean>(false);
   const lastSyncedSellerSigRef = useRef<string>('');
@@ -260,6 +269,7 @@ export default function App() {
   cloudStaffBundlesRef.current = cloudStaffBundles;
 
   const lastKnownTodayRef = useRef<string>(formatSlashDate(new Date()));
+  const globalCounterRef = useRef<string | null>(null);
 
   const cloudQuotationSummariesRef = useRef<CloudQuotationSummary[]>([]);
 
@@ -449,10 +459,24 @@ export default function App() {
     const localSavedQuotations = loadSavedQuotations(user.id);
     const localSavedClients = loadSavedClients(user.id);
 
+    const liveCounterNo =
+      cloudUserRef.current && globalCounterRef.current
+        ? globalCounterRef.current
+        : bundle.nextQuotationNo;
+
     const todayStr = formatSlashDate(new Date());
-    const initialDoc: QuotationDocument =
-      options?.initialQuotation ||
-      createBlankQuotation(mergedSeller, bundle.nextQuotationNo);
+    const initialDoc: QuotationDocument = options?.initialQuotation
+      ? {
+          ...options.initialQuotation,
+          meta: {
+            ...options.initialQuotation.meta,
+            quotationNo:
+              cloudUserRef.current && globalCounterRef.current
+                ? globalCounterRef.current
+                : options.initialQuotation.meta.quotationNo,
+          },
+        }
+      : createBlankQuotation(mergedSeller, liveCounterNo);
 
     hasEditedCurrentDocRef.current = false;
     lastKnownTodayRef.current = todayStr;
@@ -463,13 +487,13 @@ export default function App() {
     setActiveUserId(user.id);
 
     saveSellerProfile(user.id, mergedSeller);
-    saveNextQuotationNumber(user.id, bundle.nextQuotationNo);
+    saveNextQuotationNumber(user.id, liveCounterNo);
     saveActiveDraft(user.id, initialDoc);
 
     setActiveUser(user);
     setWorkspaceUserId(user.id);
     setSellerDefaults(mergedSeller);
-    setNextQuotationNo(bundle.nextQuotationNo);
+    setNextQuotationNo(liveCounterNo);
     setSavedQuotations(localSavedQuotations);
     setSavedClients(localSavedClients);
     const loadedPending = loadPendingSyncIds(user.id);
@@ -487,7 +511,7 @@ export default function App() {
     if (!options?.silent) {
       showToast(
         options?.isNewAccount
-          ? `Account created for ${user.name} · Starting at #${bundle.nextQuotationNo}`
+          ? `Account created for ${user.name} · Starting at #${liveCounterNo}`
           : `Welcome back, ${user.name}`
       );
     }
@@ -512,6 +536,7 @@ export default function App() {
       if (!isMounted) return;
 
       if (!user) {
+        globalCounterRef.current = null;
         setCloudUser(null);
         setCloudStaffBundles([]);
         setIsBootstrappingCloud(false);
@@ -528,6 +553,41 @@ export default function App() {
 
       setCloudUser(user);
       setAuthReady(true);
+
+      if (!unsubscribeCounter) {
+        try {
+          unsubscribeCounter = subscribeGlobalQuotationCounter(
+            (num) => {
+              if (!isMounted) return;
+              const numStr = String(num);
+              globalCounterRef.current = numStr;
+              setNextQuotationNo(numStr);
+              if (
+                !hasEditedCurrentDocRef.current &&
+                !hasMeaningfulQuotationContent(quotationRef.current)
+              ) {
+                setQuotation((prev) => {
+                  if (prev.meta.quotationNo === numStr) return prev;
+                  const updated = {
+                    ...prev,
+                    meta: {
+                      ...prev.meta,
+                      quotationNo: numStr,
+                    },
+                  };
+                  quotationRef.current = updated;
+                  return updated;
+                });
+              }
+            },
+            {
+              onError: (err) => console.warn('Global counter subscription error:', err),
+            }
+          );
+        } catch (counterErr) {
+          console.warn('Global counter subscription init error:', counterErr);
+        }
+      }
 
       if (manualAuthInProgressRef.current) {
         unsubscribeProfiles = subscribeStaffProfiles(
@@ -590,40 +650,6 @@ export default function App() {
             onError: handleListenerError,
           }
         );
-
-        if (!unsubscribeCounter) {
-          try {
-            unsubscribeCounter = subscribeGlobalQuotationCounter(
-              (num) => {
-                if (!isMounted) return;
-                const numStr = String(num);
-                setNextQuotationNo(numStr);
-                if (
-                  !hasEditedCurrentDocRef.current &&
-                  !hasMeaningfulQuotationContent(quotationRef.current)
-                ) {
-                  setQuotation((prev) => {
-                    if (prev.meta.quotationNo === numStr) return prev;
-                    const updated = {
-                      ...prev,
-                      meta: {
-                        ...prev.meta,
-                        quotationNo: numStr,
-                      },
-                    };
-                    quotationRef.current = updated;
-                    return updated;
-                  });
-                }
-              },
-              {
-                onError: (err) => console.warn('Global counter subscription error:', err),
-              }
-            );
-          } catch (counterErr) {
-            console.warn('Global counter subscription init error:', counterErr);
-          }
-        }
       } catch (err) {
         if (!isMounted) return;
         setSyncError(extractReadableSyncError(err));
@@ -933,12 +959,15 @@ export default function App() {
           saveNextQuotationNumber(staffId, params.startingQuotationNo);
         }
 
+        const isAdminFlag = normalizeAccountName(params.name) === 'zynrizvi7';
         const newAccount: UserAccount = {
           id: staffId,
-          name: params.name,
+          name: params.name.trim(),
           pinHash,
           startingQuotationNo: params.startingQuotationNo,
           createdAt: new Date().toISOString(),
+          role: isAdminFlag ? 'admin' : 'staff',
+          isAdmin: isAdminFlag,
         };
 
         const initialDoc = createBlankQuotation(
@@ -1007,12 +1036,15 @@ export default function App() {
           localMatch?.id || toSafeFirestoreId(`usr_${cred.user.uid.slice(0, 20)}`, 'usr');
         const pinHash = await hashPin(params.pin, fallbackId);
 
+        const isAdminFlag = normalizedTarget === 'zynrizvi7';
         const account: UserAccount = localMatch || {
           id: fallbackId,
           name: params.name.trim(),
           pinHash,
           startingQuotationNo: '1',
           createdAt: new Date().toISOString(),
+          role: isAdminFlag ? 'admin' : 'staff',
+          isAdmin: isAdminFlag,
         };
 
         await bootstrapCloudAccountWorkspace(cred.user, account, false);
@@ -1184,6 +1216,7 @@ export default function App() {
     if (!activeUser) return;
     const todayStr = formatSlashDate(new Date());
     lastKnownTodayRef.current = todayStr;
+    globalCounterRef.current = nextNo;
 
     const blankBase = createBlankQuotation(sellerDefaults, nextNo);
     const freshDoc: QuotationDocument = {
@@ -1191,8 +1224,9 @@ export default function App() {
       client: {
         name: '',
         address: '',
+        trn: '',
       },
-      items: [],
+      items: blankBase.items,
       meta: {
         ...blankBase.meta,
         date: todayStr,
@@ -1210,6 +1244,73 @@ export default function App() {
     goToStep(1);
   };
 
+  const handleResetDraft = () => {
+    if (!activeUser) return;
+    const todayStr = formatSlashDate(new Date());
+    lastKnownTodayRef.current = todayStr;
+    const currentNo = globalCounterRef.current || nextQuotationNo || '1';
+    const blankBase = createBlankQuotation(sellerDefaults, currentNo);
+    const freshDoc: QuotationDocument = {
+      ...blankBase,
+      meta: {
+        ...blankBase.meta,
+        date: todayStr,
+        quotationNo: currentNo,
+      },
+    };
+    hasEditedCurrentDocRef.current = false;
+    quotationRef.current = freshDoc;
+    setQuotation(freshDoc);
+    saveActiveDraft(activeUser.id, freshDoc);
+    goToStep(1);
+    showToast(`Started clean draft for Quotation #${currentNo}`);
+  };
+
+  const handleAdminSetGlobalCounter = async (requestedNum: number) => {
+    if (!activeUser || !isUserAdmin(activeUser)) return;
+    const safeNum = Math.min(9999999, Math.max(1, Math.floor(Number(requestedNum) || 1)));
+    const numStr = String(safeNum);
+    setIsUpdatingCounter(true);
+    try {
+      globalCounterRef.current = numStr;
+      setNextQuotationNo(numStr);
+      saveNextQuotationNumber(activeUser.id, numStr);
+      setQuotation((prev) => {
+        const updated = {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          meta: {
+            ...prev.meta,
+            quotationNo: numStr,
+          },
+        };
+        quotationRef.current = updated;
+        return updated;
+      });
+
+      if (cloudUser) {
+        const ok = await runTrackedCloudWrite(
+          () => setGlobalQuotationCounter(safeNum, activeUser.id, activeUser.name).then(() => undefined),
+          { toastOnError: true }
+        );
+        if (!ok) return;
+      }
+
+      const existsInHistory = savedQuotationsRef.current.some(
+        (q) => q.meta.quotationNo === numStr || toSafeFirestoreId(q.id, 'qt') === numStr
+      );
+      if (existsInHistory) {
+        showToast(
+          `Counter set to #${numStr}. Delete #${numStr} from History if you want to reuse #${numStr}.`
+        );
+      } else {
+        showToast(`Quotation Number set to #${numStr}`);
+      }
+    } finally {
+      setIsUpdatingCounter(false);
+    }
+  };
+
   const handleDownloadPdf = async () => {
     if (!activeUser || !exportSheetRef.current || isExporting) return;
     if (!navigator.onLine || !cloudUser) {
@@ -1221,6 +1322,12 @@ export default function App() {
     try {
       const currentDoc = quotationRef.current;
       const todayStr = formatSlashDate(new Date());
+      const adminUser = isUserAdmin(activeUser);
+      const parsedPreferred = parseInt(currentDoc.meta.quotationNo, 10);
+      const preferredNumber =
+        adminUser && Number.isFinite(parsedPreferred) && parsedPreferred >= 1
+          ? parsedPreferred
+          : undefined;
 
       setPendingCloudWrites((count) => count + 1);
       setSyncError(null);
@@ -1236,6 +1343,7 @@ export default function App() {
           },
           staffId: activeUser.id,
           staffName: activeUser.name,
+          preferredNumber,
         });
         setLastSyncedAt(new Date().toISOString());
         setServerSnapshotConfirmed(true);
@@ -1289,6 +1397,12 @@ export default function App() {
     try {
       const currentDoc = quotationRef.current;
       const todayStr = formatSlashDate(new Date());
+      const adminUser = isUserAdmin(activeUser);
+      const parsedPreferred = parseInt(currentDoc.meta.quotationNo, 10);
+      const preferredNumber =
+        adminUser && Number.isFinite(parsedPreferred) && parsedPreferred >= 1
+          ? parsedPreferred
+          : undefined;
 
       setPendingCloudWrites((count) => count + 1);
       setSyncError(null);
@@ -1304,6 +1418,7 @@ export default function App() {
           },
           staffId: activeUser.id,
           staffName: activeUser.name,
+          preferredNumber,
         });
         setLastSyncedAt(new Date().toISOString());
         setServerSnapshotConfirmed(true);
@@ -1341,8 +1456,10 @@ export default function App() {
           filename: outcome.filename,
           quotationNo: claimedQuotationNo,
           message: summary,
+          pdfFile: outcome.file,
+          pdfBlob: outcome.blob,
         });
-        showToast(`Saved ${outcome.filename} · Quotation #${claimedQuotationNo}`);
+        showToast(`PDF ready (${outcome.filename}) · Quotation #${claimedQuotationNo}`);
       }
     } catch (err) {
       console.error('WhatsApp PDF share failed:', err);
@@ -1397,19 +1514,130 @@ export default function App() {
     return fullDoc;
   };
 
-  const handleDeleteSavedQuotation = (id: string) => {
+  const handleDuplicateSavedQuotation = async (docToReuse: QuotationDocument) => {
     if (!activeUser) return;
-    const safeId = toSafeFirestoreId(id, 'qt');
-    removePendingUploadId(activeUser.id, safeId);
-    setSavedQuotations((prev) => {
-      const next = prev.filter((item) => toSafeFirestoreId(item.id, 'qt') !== safeId);
-      saveQuotationsList(activeUser.id, next);
-      return next;
-    });
-    if (cloudUser) {
-      void runTrackedCloudWrite(() => deleteGlobalQuotation(id));
+    const fullDoc = await resolveFullQuotationDoc(docToReuse);
+    const liveNo = globalCounterRef.current || nextQuotationNo || '1';
+    const todayStr = formatSlashDate(new Date());
+    const blankBase = createBlankQuotation(sellerDefaults, liveNo);
+    const clonedItems =
+      fullDoc.items.length > 0
+        ? fullDoc.items.map((item, idx) => ({
+            ...item,
+            id: `item-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          }))
+        : blankBase.items;
+
+    const duplicatedDoc: QuotationDocument = {
+      ...blankBase,
+      client: {
+        name: fullDoc.client.name || '',
+        address: fullDoc.client.address || '',
+        trn: fullDoc.client.trn || '',
+      },
+      items: clonedItems,
+      meta: {
+        ...blankBase.meta,
+        quotationNo: liveNo,
+        date: todayStr,
+        discount: fullDoc.meta.discount || 0,
+        vatPercent: Number.isFinite(fullDoc.meta.vatPercent) ? fullDoc.meta.vatPercent : 5,
+        deliveryCharges: fullDoc.meta.deliveryCharges || 0,
+      },
+    };
+
+    hasEditedCurrentDocRef.current = true;
+    quotationRef.current = duplicatedDoc;
+    setQuotation(duplicatedDoc);
+    saveActiveDraft(activeUser.id, duplicatedDoc);
+    setDrawerOpen(false);
+    goToStep(3);
+    showToast(`Copied items & client from #${fullDoc.meta.quotationNo} into Quotation #${liveNo}`);
+  };
+
+  const handleExportSavedPdf = async (docToExport: QuotationDocument) => {
+    if (isExportingSavedPdf) return;
+    setIsExportingSavedPdf(true);
+    try {
+      const fullDoc = await resolveFullQuotationDoc(docToExport);
+      setSavedExportDoc(fullDoc);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          window.setTimeout(resolve, 90);
+        })
+      );
+      if (!savedExportSheetRef.current) {
+        showToast('Could not prepare historical PDF sheet.', 'error');
+        return;
+      }
+      const filename = await downloadInvoicePdf(
+        savedExportSheetRef.current,
+        fullDoc.client.name,
+        fullDoc.meta.quotationNo
+      );
+      showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      console.error('Saved PDF export failed:', err);
+      showToast('Failed to export saved quotation PDF.', 'error');
+    } finally {
+      setIsExportingSavedPdf(false);
+      setSavedExportDoc(null);
     }
-    showToast('Removed saved quotation');
+  };
+
+  const handleDeleteSavedQuotation = async (id: string) => {
+    if (!activeUser || !isUserAdmin(activeUser)) {
+      showToast('Only Admin (Zynrizvi7) can delete history.', 'error');
+      return;
+    }
+    const safeId = toSafeFirestoreId(id, 'qt');
+    const previousList = savedQuotationsRef.current;
+    removePendingUploadId(activeUser.id, safeId);
+    const nextList = previousList.filter((item) => toSafeFirestoreId(item.id, 'qt') !== safeId);
+    setSavedQuotations(nextList);
+    saveQuotationsList(activeUser.id, nextList);
+
+    if (cloudUser) {
+      const ok = await runTrackedCloudWrite(() => deleteGlobalQuotation(id));
+      if (!ok) {
+        setSavedQuotations(previousList);
+        saveQuotationsList(activeUser.id, previousList);
+        showToast('Failed to delete quotation from database. Please check connection.', 'error');
+        return;
+      }
+    }
+    showToast(`Deleted Quotation #${id}`);
+  };
+
+  const handleAdminClearAllHistory = async () => {
+    if (!activeUser || !isUserAdmin(activeUser)) return;
+    if (cloudUser) {
+      const ok = await runTrackedCloudWrite(() =>
+        clearAllGlobalQuotationsAndResetCounter(activeUser.id, activeUser.name)
+      );
+      if (!ok) {
+        showToast('Could not clear history in database. Please check connection.', 'error');
+        return;
+      }
+    }
+    globalCounterRef.current = '1';
+    setSavedQuotations([]);
+    saveQuotationsList(activeUser.id, []);
+    setNextQuotationNo('1');
+    saveNextQuotationNumber(activeUser.id, '1');
+    setQuotation((prev) => {
+      const updated = {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        meta: {
+          ...prev.meta,
+          quotationNo: '1',
+        },
+      };
+      quotationRef.current = updated;
+      return updated;
+    });
+    showToast('History cleared & Quotation Number reset to #1');
   };
 
   const handleSaveClientPreset = (client: ClientDetails) => {
@@ -1566,6 +1794,16 @@ export default function App() {
   const activeBundle = activeUser
     ? cloudStaffBundles.find((b) => b.account.id === activeUser.id)
     : undefined;
+  const isAdmin = isUserAdmin(activeUser);
+  const trimmedQuotationNo = quotation.meta.quotationNo.trim();
+  const quotationNumberCollision =
+    isAdmin &&
+    Boolean(trimmedQuotationNo) &&
+    savedQuotations.some(
+      (q) =>
+        q.meta.quotationNo === trimmedQuotationNo ||
+        toSafeFirestoreId(q.id, 'qt') === trimmedQuotationNo
+    );
 
   if (!authReady || (cloudUser && isBootstrappingCloud && !activeUser)) {
     return (
@@ -1618,26 +1856,29 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-        {/* Top Bar (Strict 3-zone contract, hidden on print) */}
-        <header className="no-print relative h-14 w-full max-w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 xl:px-6 flex items-center justify-between gap-2 sm:gap-4 xl:gap-6 shrink-0 overflow-hidden">
+        {/* Top Bar (Clean 3-zone contract, hidden on print) */}
+        <header className="no-print relative h-14 w-full max-w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 xl:px-6 flex items-center justify-between gap-2 sm:gap-4 shrink-0 overflow-hidden">
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#0A1238] via-[#FF5E00] to-[#0A1238]"
+            className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-[#FF5E00]"
           />
-          {/* Zone 1: Single text element wordmark */}
+          {/* Zone 1: Clean Brand Wordmark */}
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               goToStep(1);
             }}
-            className="text-sm sm:text-base font-bold tracking-tight text-[#0A1238] dark:text-slate-100 hover:text-[#FF5E00] dark:hover:text-[#FF5E00] transition-colors truncate min-w-0 font-display"
+            className="inline-flex items-baseline gap-2 text-sm sm:text-base font-bold tracking-tight text-[#0A1238] dark:text-slate-100 hover:text-[#FF5E00] dark:hover:text-[#FF5E00] transition-colors truncate min-w-0 font-display"
           >
-            Quotation Studio
+            <span className="truncate">Zahrat Al Nouf</span>
+            <span className="hidden xl:inline text-xs font-medium text-slate-400 dark:text-slate-500">
+              Quotation Studio
+            </span>
           </a>
 
-          {/* Zone 2: Clean single-line navigation links */}
-          <nav className="hidden lg:flex items-center gap-3 xl:gap-5 text-xs xl:text-sm font-medium text-slate-600 dark:text-slate-400 h-full min-w-0 shrink-0">
+          {/* Zone 2: Focused 5-Item Navigation Links */}
+          <nav className="hidden lg:flex items-center gap-4 xl:gap-5 text-xs xl:text-sm font-medium text-slate-600 dark:text-slate-400 h-full min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => goToStep(1)}
@@ -1697,7 +1938,7 @@ export default function App() {
               onClick={() => openDrawer('quotations')}
               className="h-full inline-flex items-center whitespace-nowrap shrink-0 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
             >
-              Saved ({savedQuotations.length})
+              History ({savedQuotations.length})
             </button>
             <button
               type="button"
@@ -1706,36 +1947,24 @@ export default function App() {
             >
               Clients ({savedClients.length})
             </button>
+          </nav>
+
+          {/* Zone 3: Workspace Utilities & Primary Export CTAs */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setAccountModalOpen(true)}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer max-w-[130px]"
+              title={`Active Account: ${activeUser.name}${isAdmin ? ' (Admin)' : ''}`}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[160px]"
             >
               <UserCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
               <span className="truncate">{activeUser.name}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Light</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Dark</span>
-                </>
+              {isAdmin && (
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#FF5E00] shrink-0">
+                  Admin
+                </span>
               )}
             </button>
-          </nav>
-
-          {/* Zone 3: Primary CTA (+ Database Sync Indicator & mobile theme toggle) */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSyncPopoverOpen((prev) => !prev)}
@@ -1744,31 +1973,30 @@ export default function App() {
               title="Click to check database sync details"
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 syncStatus === 'synced'
-                  ? 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/80 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60'
+                  ? 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60'
                   : syncStatus === 'syncing'
-                    ? 'border-blue-200 dark:border-blue-900/70 bg-blue-50/80 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-950/60'
+                    ? 'border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-950/60'
                     : syncStatus === 'error'
-                      ? 'border-red-200 dark:border-red-900/70 bg-red-50/80 dark:bg-red-950/35 text-red-700 dark:text-red-300 hover:bg-red-100/80 dark:hover:bg-red-950/60'
-                      : 'border-amber-200 dark:border-amber-900/70 bg-amber-50/80 dark:bg-amber-950/35 text-amber-700 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-950/60'
+                      ? 'border-red-200 dark:border-red-900/70 bg-red-50/70 dark:bg-red-950/35 text-red-700 dark:text-red-300 hover:bg-red-100/80 dark:hover:bg-red-950/60'
+                      : 'border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/35 text-amber-700 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-950/60'
               }`}
             >
               {syncStatus === 'synced' && (
                 <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                  <Cloud className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
-                  <span>Synced</span>
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden min-[460px]:inline">Synced</span>
                 </>
               )}
               {syncStatus === 'syncing' && (
                 <>
                   <RefreshCw className="w-3 h-3 shrink-0 animate-spin" />
-                  <span>Syncing</span>
+                  <span className="hidden min-[460px]:inline">Syncing</span>
                 </>
               )}
               {syncStatus === 'offline' && (
                 <>
                   <WifiOff className="w-3 h-3 shrink-0" />
-                  <span>Offline</span>
+                  <span className="hidden min-[460px]:inline">Offline</span>
                 </>
               )}
               {syncStatus === 'error' && (
@@ -1788,12 +2016,13 @@ export default function App() {
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              className="lg:hidden p-1.5 sm:p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" />
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
               ) : (
-                <Moon className="w-4 h-4" />
+                <Moon className="w-3.5 h-3.5" />
               )}
             </button>
             <motion.button
@@ -1996,7 +2225,7 @@ export default function App() {
           {/* Left: 4-Step Wizard Workbench */}
           <div
             className={`w-full min-w-0 shrink-0 lg:h-full overflow-hidden transition-[width] duration-200 ease-out ${
-              isWideEditorStep ? 'lg:w-[56%] xl:w-[640px]' : 'lg:w-[49%] xl:w-[540px]'
+              isWideEditorStep ? 'lg:w-[57%] xl:w-[660px]' : 'lg:w-[49%] xl:w-[540px]'
             } ${mobilePane === 'edit' ? 'block flex-1 lg:flex-none' : 'hidden lg:block'}`}
           >
             <InvoiceEditor
@@ -2017,6 +2246,11 @@ export default function App() {
               isExporting={isExporting}
               isSharingWhatsApp={isSharingWhatsApp}
               activeUserName={activeUser.name}
+              isAdmin={isAdmin}
+              isUpdatingCounter={isUpdatingCounter}
+              quotationNumberCollision={quotationNumberCollision}
+              onAdminSetGlobalCounter={handleAdminSetGlobalCounter}
+              onResetDraft={handleResetDraft}
               onOpenAccountModal={() => setAccountModalOpen(true)}
             />
           </div>
@@ -2116,7 +2350,12 @@ export default function App() {
           onClose={() => setDrawerOpen(false)}
           savedQuotations={savedQuotations}
           onInspectSavedQuotation={handleInspectSavedQuotation}
-          onDeleteSavedQuotation={handleDeleteSavedQuotation}
+          onDuplicateSavedQuotation={handleDuplicateSavedQuotation}
+          onExportSavedPdf={handleExportSavedPdf}
+          isExportingSavedPdf={isExportingSavedPdf}
+          onDeleteSavedQuotation={(id) => void handleDeleteSavedQuotation(id)}
+          isAdmin={isAdmin}
+          onAdminClearAllHistory={handleAdminClearAllHistory}
           savedClients={savedClients}
           currentClient={quotation.client}
           onSaveClientPreset={handleSaveClientPreset}
@@ -2151,9 +2390,18 @@ export default function App() {
           filename={whatsAppModal.filename}
           quotationNo={whatsAppModal.quotationNo}
           initialMessage={whatsAppModal.message}
+          pdfFile={whatsAppModal.pdfFile}
+          pdfBlob={whatsAppModal.pdfBlob}
           cloudPhone={activeBundle?.lastWhatsappPhone || ''}
           onCloudPhoneSave={handleCloudPhoneSave}
-          onClose={() => setWhatsAppModal((prev) => ({ ...prev, isOpen: false }))}
+          onClose={() =>
+            setWhatsAppModal((prev) => ({
+              ...prev,
+              isOpen: false,
+              pdfFile: null,
+              pdfBlob: null,
+            }))
+          }
         />
 
         {/* Off-screen unscaled A4 Sheet for crisp 2.5x PNG->PDF export */}
@@ -2172,6 +2420,25 @@ export default function App() {
         >
           <InvoiceSheet ref={exportSheetRef} invoice={quotation} />
         </div>
+
+        {/* Off-screen unscaled A4 Sheet for re-exporting saved History PDFs */}
+        {savedExportDoc && (
+          <div
+            aria-hidden="true"
+            className="no-print"
+            style={{
+              position: 'fixed',
+              left: '-10000px',
+              top: 0,
+              width: '794px',
+              height: '1123px',
+              pointerEvents: 'none',
+              overflow: 'hidden',
+            }}
+          >
+            <InvoiceSheet ref={savedExportSheetRef} invoice={savedExportDoc} />
+          </div>
+        )}
 
         {/* Native Print-only A4 Sheet */}
         <div className="hidden print-only-container">
