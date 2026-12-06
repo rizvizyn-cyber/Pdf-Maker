@@ -16,6 +16,7 @@ import {
   FolderOpen,
   Loader2,
   MapPin,
+  MessageCircle,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -46,6 +47,8 @@ interface SavedDrawerProps {
   onDuplicateSavedQuotation?: (doc: QuotationDocument) => Promise<void> | void;
   onExportSavedPdf?: (doc: QuotationDocument) => Promise<void>;
   isExportingSavedPdf?: boolean;
+  onShareSavedWhatsApp?: (doc: QuotationDocument) => Promise<void>;
+  isSharingSavedWhatsApp?: boolean;
   onDeleteSavedQuotation: (id: string) => void;
   isAdmin: boolean;
   onAdminClearAllHistory?: () => Promise<void>;
@@ -70,6 +73,8 @@ export function SavedDrawer({
   onDuplicateSavedQuotation,
   onExportSavedPdf,
   isExportingSavedPdf = false,
+  onShareSavedWhatsApp,
+  isSharingSavedWhatsApp = false,
   onDeleteSavedQuotation,
   isAdmin,
   onAdminClearAllHistory,
@@ -446,11 +451,23 @@ export function SavedDrawer({
                             Reuse as New
                           </motion.button>
                         )}
+                        {onShareSavedWhatsApp && !isLoadingDetail && !detailError && (
+                          <motion.button
+                            whileTap={{ scale: 0.97 }}
+                            type="button"
+                            disabled={isExportingSavedPdf || isSharingSavedWhatsApp}
+                            onClick={() => void onShareSavedWhatsApp(inspectedDoc)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-60 transition-colors cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            {isSharingSavedWhatsApp ? 'Preparing...' : 'WhatsApp'}
+                          </motion.button>
+                        )}
                         {onExportSavedPdf && !isLoadingDetail && !detailError && (
                           <motion.button
                             whileTap={{ scale: 0.97 }}
                             type="button"
-                            disabled={isExportingSavedPdf}
+                            disabled={isExportingSavedPdf || isSharingSavedWhatsApp}
                             onClick={() => void onExportSavedPdf(inspectedDoc)}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A1238] hover:bg-[#13205a] dark:bg-[#FF5E00] dark:hover:bg-[#e55400] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-60 transition-colors cursor-pointer"
                           >

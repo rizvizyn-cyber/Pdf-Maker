@@ -97,6 +97,9 @@ import {
   saveSellerProfile,
 } from './utils/invoiceStorage';
 import {
+  buildQuotationPdf,
+  buildQuotationPrintSignature,
+  BuiltPdfResult,
   downloadInvoicePdf,
   formatWhatsAppSummary,
   shareQuotationOnWhatsApp,
@@ -208,6 +211,7 @@ export default function App() {
   const [isExportingSavedPdf, setIsExportingSavedPdf] = useState(false);
   const [savedExportDoc, setSavedExportDoc] = useState<QuotationDocument | null>(null);
   const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
+  const [isSharingSavedWhatsApp, setIsSharingSavedWhatsApp] = useState(false);
   const [isUpdatingCounter, setIsUpdatingCounter] = useState(false);
   const [whatsAppModal, setWhatsAppModal] = useState<{
     isOpen: boolean;
@@ -216,6 +220,8 @@ export default function App() {
     message: string;
     pdfFile: File | null;
     pdfBlob: Blob | null;
+    previewDataUrl: string | null;
+    gestureBlocked: boolean;
   }>({
     isOpen: false,
     filename: '',
@@ -223,6 +229,8 @@ export default function App() {
     message: '',
     pdfFile: null,
     pdfBlob: null,
+    previewDataUrl: null,
+    gestureBlocked: false,
   });
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -239,6 +247,12 @@ export default function App() {
   const previewViewportRef = useRef<HTMLDivElement | null>(null);
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
   const savedExportSheetRef = useRef<HTMLDivElement | null>(null);
+  const prewarmedPdfRef = useRef<{
+    signature: string;
+    promise: Promise<BuiltPdfResult>;
+    result?: BuiltPdfResult;
+  } | null>(null);
+  const prewarmTimerRef = useRef<number | null>(null);
   const hasEditedCurrentDocRef = useRef<boolean>(false);
   const manualAuthInProgressRef = useRef<boolean>(false);
   const lastSyncedSellerSigRef = useRef<string>('');
@@ -1133,6 +1147,11 @@ export default function App() {
 
   const handleSignOutStaff = () => {
     flushPendingWorkspaceSync();
+    if (prewarmTimerRef.current) {
+      window.clearTimeout(prewarmTimerRef.current);
+      prewarmTimerRef.current = null;
+    }
+    prewarmedPdfRef.current = null;
     setActiveUserId(null);
     hasEditedCurrentDocRef.current = false;
     setActiveUser(null);
@@ -1145,6 +1164,58 @@ export default function App() {
       });
     }
   };
+
+  // Pre-warm PDF strictly in browser RAM so clicking WhatsApp/Download executes near-instantly
+  // without storing any PDF files on any website, server, or database.
+  useEffect(() => {
+    if (prewarmTimerRef.current) {
+      window.clearTimeout(prewarmTimerRef.current);
+      prewarmTimerRef.current = null;
+    }
+    if (!activeUser || isExporting || isSharingWhatsApp) return;
+
+    const snapshot = quotation;
+    const signature = buildQuotationPrintSignature(snapshot);
+    if (prewarmedPdfRef.current?.signature === signature) return;
+
+    prewarmTimerRef.current = window.setTimeout(() => {
+      prewarmTimerRef.current = null;
+      const sheetEl = exportSheetRef.current;
+      if (!sheetEl) return;
+      if (buildQuotationPrintSignature(quotationRef.current) !== signature) return;
+
+      const promise = buildQuotationPdf(
+        sheetEl,
+        snapshot.client.name,
+        snapshot.meta.quotationNo
+      );
+      const entry: {
+        signature: string;
+        promise: Promise<BuiltPdfResult>;
+        result?: BuiltPdfResult;
+      } = { signature, promise };
+      prewarmedPdfRef.current = entry;
+
+      void promise
+        .then((built) => {
+          if (prewarmedPdfRef.current === entry) {
+            entry.result = built;
+          }
+        })
+        .catch(() => {
+          if (prewarmedPdfRef.current === entry) {
+            prewarmedPdfRef.current = null;
+          }
+        });
+    }, 450);
+
+    return () => {
+      if (prewarmTimerRef.current) {
+        window.clearTimeout(prewarmTimerRef.current);
+        prewarmTimerRef.current = null;
+      }
+    };
+  }, [quotation, activeUser?.id, isExporting, isSharingWhatsApp]);
 
   const effectiveScale = zoomMode === 'fit' ? fitScale : parseFloat(zoomMode);
   const isWideEditorStep = step === 3;
@@ -1235,6 +1306,7 @@ export default function App() {
       },
     };
 
+    prewarmedPdfRef.current = null;
     hasEditedCurrentDocRef.current = false;
     quotationRef.current = freshDoc;
     setNextQuotationNo(nextNo);
@@ -1258,6 +1330,7 @@ export default function App() {
         quotationNo: currentNo,
       },
     };
+    prewarmedPdfRef.current = null;
     hasEditedCurrentDocRef.current = false;
     quotationRef.current = freshDoc;
     setQuotation(freshDoc);
@@ -1308,6 +1381,20 @@ export default function App() {
       }
     } finally {
       setIsUpdatingCounter(false);
+    }
+  };
+
+  const resolvePrewarmedPdf = async (
+    targetDoc: QuotationDocument
+  ): Promise<BuiltPdfResult | null> => {
+    const entry = prewarmedPdfRef.current;
+    if (!entry) return null;
+    if (entry.signature !== buildQuotationPrintSignature(targetDoc)) return null;
+    if (entry.result) return entry.result;
+    try {
+      return await entry.promise;
+    } catch {
+      return null;
     }
   };
 
@@ -1364,15 +1451,19 @@ export default function App() {
         staffName: activeUser.name,
       };
 
-      // Update current sheet DOM so PDF export renders claimed quotation number and today's local date
-      quotationRef.current = claimedDoc;
-      setQuotation(claimedDoc);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      const prebuilt = await resolvePrewarmedPdf(claimedDoc);
+      if (!prebuilt) {
+        // Update current sheet DOM so PDF export renders claimed quotation number and today's local date
+        quotationRef.current = claimedDoc;
+        setQuotation(claimedDoc);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
 
       const filename = await downloadInvoicePdf(
         exportSheetRef.current,
         claimedDoc.client.name,
-        claimedQuotationNo
+        claimedQuotationNo,
+        prebuilt
       );
 
       resetEditorAfterPdfExport(claimedDoc, followingNo);
@@ -1439,17 +1530,26 @@ export default function App() {
         staffName: activeUser.name,
       };
 
-      quotationRef.current = claimedDoc;
-      setQuotation(claimedDoc);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      const prebuilt = await resolvePrewarmedPdf(claimedDoc);
+      if (!prebuilt) {
+        quotationRef.current = claimedDoc;
+        setQuotation(claimedDoc);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
 
       const summary = formatWhatsAppSummary(claimedDoc);
-      const outcome = await shareQuotationOnWhatsApp(exportSheetRef.current, claimedDoc);
+      const outcome = await shareQuotationOnWhatsApp(
+        exportSheetRef.current,
+        claimedDoc,
+        prebuilt
+      );
 
       resetEditorAfterPdfExport(claimedDoc, followingNo);
 
       if (outcome.status === 'native-shared') {
         showToast(`Sent ${outcome.filename} to WhatsApp · Quotation #${claimedQuotationNo}`);
+      } else if (outcome.status === 'cancelled') {
+        showToast(`Saved Quotation #${claimedQuotationNo} to History`);
       } else {
         setWhatsAppModal({
           isOpen: true,
@@ -1458,6 +1558,8 @@ export default function App() {
           message: summary,
           pdfFile: outcome.file,
           pdfBlob: outcome.blob,
+          previewDataUrl: outcome.previewDataUrl,
+          gestureBlocked: outcome.status === 'gesture-blocked',
         });
         showToast(`PDF ready (${outcome.filename}) · Quotation #${claimedQuotationNo}`);
       }
@@ -1556,7 +1658,7 @@ export default function App() {
   };
 
   const handleExportSavedPdf = async (docToExport: QuotationDocument) => {
-    if (isExportingSavedPdf) return;
+    if (isExportingSavedPdf || isSharingSavedWhatsApp) return;
     setIsExportingSavedPdf(true);
     try {
       const fullDoc = await resolveFullQuotationDoc(docToExport);
@@ -1581,6 +1683,47 @@ export default function App() {
       showToast('Failed to export saved quotation PDF.', 'error');
     } finally {
       setIsExportingSavedPdf(false);
+      setSavedExportDoc(null);
+    }
+  };
+
+  const handleShareSavedWhatsApp = async (docToShare: QuotationDocument) => {
+    if (isExportingSavedPdf || isSharingSavedWhatsApp) return;
+    setIsSharingSavedWhatsApp(true);
+    try {
+      const fullDoc = await resolveFullQuotationDoc(docToShare);
+      setSavedExportDoc(fullDoc);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          window.setTimeout(resolve, 90);
+        })
+      );
+      if (!savedExportSheetRef.current) {
+        showToast('Could not prepare quotation sheet for WhatsApp.', 'error');
+        return;
+      }
+      const summary = formatWhatsAppSummary(fullDoc);
+      const outcome = await shareQuotationOnWhatsApp(savedExportSheetRef.current, fullDoc);
+      if (outcome.status === 'native-shared') {
+        showToast(`Sent ${outcome.filename} to WhatsApp`);
+      } else if (outcome.status !== 'cancelled') {
+        setDrawerOpen(false);
+        setWhatsAppModal({
+          isOpen: true,
+          filename: outcome.filename,
+          quotationNo: fullDoc.meta.quotationNo,
+          message: summary,
+          pdfFile: outcome.file,
+          pdfBlob: outcome.blob,
+          previewDataUrl: outcome.previewDataUrl,
+          gestureBlocked: outcome.status === 'gesture-blocked',
+        });
+      }
+    } catch (err) {
+      console.error('Saved WhatsApp PDF share failed:', err);
+      showToast('Could not prepare WhatsApp PDF share.', 'error');
+    } finally {
+      setIsSharingSavedWhatsApp(false);
       setSavedExportDoc(null);
     }
   };
@@ -2353,6 +2496,8 @@ export default function App() {
           onDuplicateSavedQuotation={handleDuplicateSavedQuotation}
           onExportSavedPdf={handleExportSavedPdf}
           isExportingSavedPdf={isExportingSavedPdf}
+          onShareSavedWhatsApp={handleShareSavedWhatsApp}
+          isSharingSavedWhatsApp={isSharingSavedWhatsApp}
           onDeleteSavedQuotation={(id) => void handleDeleteSavedQuotation(id)}
           isAdmin={isAdmin}
           onAdminClearAllHistory={handleAdminClearAllHistory}
@@ -2392,6 +2537,8 @@ export default function App() {
           initialMessage={whatsAppModal.message}
           pdfFile={whatsAppModal.pdfFile}
           pdfBlob={whatsAppModal.pdfBlob}
+          previewDataUrl={whatsAppModal.previewDataUrl}
+          gestureBlocked={whatsAppModal.gestureBlocked}
           cloudPhone={activeBundle?.lastWhatsappPhone || ''}
           onCloudPhoneSave={handleCloudPhoneSave}
           onClose={() =>
@@ -2400,6 +2547,8 @@ export default function App() {
               isOpen: false,
               pdfFile: null,
               pdfBlob: null,
+              previewDataUrl: null,
+              gestureBlocked: false,
             }))
           }
         />

@@ -17,6 +17,7 @@ export interface BuiltPdfResult {
   blob: Blob;
   file: File;
   filename: string;
+  previewDataUrl: string;
 }
 
 export async function buildQuotationPdf(
@@ -74,15 +75,56 @@ export async function buildQuotationPdf(
   const blob = pdf.output('blob');
   const file = new File([blob], filename, { type: 'application/pdf' });
 
-  return { pdf, blob, file, filename };
+  return { pdf, blob, file, filename, previewDataUrl: dataUrl };
+}
+
+export function buildQuotationPrintSignature(doc: QuotationDocument): string {
+  return JSON.stringify({
+    seller: doc.seller,
+    client: doc.client,
+    items: doc.items,
+    meta: doc.meta,
+  });
+}
+
+export function dataUrlToPngBlob(dataUrl: string): Blob {
+  const [header, base64] = dataUrl.split(',');
+  const mimeMatch = header?.match(/data:([^;]+)/);
+  const mime = mimeMatch?.[1] || 'image/png';
+  const binary = atob(base64 || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+export async function copyQuotationImageToClipboard(dataUrl: string): Promise<boolean> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.clipboard ||
+    typeof navigator.clipboard.write !== 'function' ||
+    typeof ClipboardItem === 'undefined'
+  ) {
+    return false;
+  }
+  try {
+    const pngBlob = dataUrlToPngBlob(dataUrl);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function downloadInvoicePdf(
   element: HTMLElement,
   clientName: string,
-  quotationNo: string
+  quotationNo: string,
+  prebuiltPdf?: BuiltPdfResult | null
 ): Promise<string> {
-  const { pdf, filename } = await buildQuotationPdf(element, clientName, quotationNo);
+  const { pdf, filename } =
+    prebuiltPdf ?? (await buildQuotationPdf(element, clientName, quotationNo));
   pdf.save(filename);
   return filename;
 }
@@ -102,7 +144,7 @@ export function formatWhatsAppSummary(doc: QuotationDocument): string {
       ? [`Delivery Charges: AED ${formatCurrency(totals.deliveryCharges)}`]
       : []),
     '',
-    `Grand Total: AED ${formatCurrency(totals.grandTotal)}`,
+    `*Grand Total: AED ${formatCurrency(totals.grandTotal)}*`,
     '',
     doc.seller.thankYouSubtext || 'Thank you for your business!',
   ];
@@ -110,23 +152,23 @@ export function formatWhatsAppSummary(doc: QuotationDocument): string {
 }
 
 export interface WhatsAppShareOutcome {
-  status: 'native-shared' | 'cancelled' | 'downloaded-fallback';
+  status: 'native-shared' | 'cancelled' | 'gesture-blocked' | 'downloaded-fallback';
   filename: string;
   file: File;
   blob: Blob;
+  previewDataUrl: string;
 }
 
 export async function shareQuotationOnWhatsApp(
   element: HTMLElement,
-  doc: QuotationDocument
+  doc: QuotationDocument,
+  prebuiltPdf?: BuiltPdfResult | null
 ): Promise<WhatsAppShareOutcome> {
-  const { pdf, blob, file, filename } = await buildQuotationPdf(
-    element,
-    doc.client.name,
-    doc.meta.quotationNo
-  );
+  const { pdf, blob, file, filename, previewDataUrl } =
+    prebuiltPdf ?? (await buildQuotationPdf(element, doc.client.name, doc.meta.quotationNo));
 
   const summary = formatWhatsAppSummary(doc);
+  let canNativeShare = false;
 
   if (
     typeof navigator !== 'undefined' &&
@@ -134,26 +176,26 @@ export async function shareQuotationOnWhatsApp(
     typeof navigator.canShare === 'function'
   ) {
     try {
-      if (navigator.canShare({ files: [file] })) {
-        try {
-          await navigator.clipboard?.writeText(summary);
-        } catch {
-          // Ignore clipboard write failure before share
-        }
+      canNativeShare = navigator.canShare({ files: [file] });
+      if (canNativeShare) {
         await navigator.share({
           files: [file],
           title: `${doc.seller.documentTitle || 'Quotation'} #${doc.meta.quotationNo}`,
+          text: summary,
         });
-        return { status: 'native-shared', filename, file, blob };
+        return { status: 'native-shared', filename, file, blob, previewDataUrl };
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        return { status: 'cancelled', filename, file, blob };
+        return { status: 'cancelled', filename, file, blob, previewDataUrl };
       }
-      // Fall through to PDF download + WhatsApp handoff modal
+      // Gesture expired (e.g. iOS Safari after async) or embedded iframe blocked Web Share
+      return { status: 'gesture-blocked', filename, file, blob, previewDataUrl };
     }
   }
 
-  pdf.save(filename);
-  return { status: 'downloaded-fallback', filename, file, blob };
+  if (!canNativeShare) {
+    pdf.save(filename);
+  }
+  return { status: 'downloaded-fallback', filename, file, blob, previewDataUrl };
 }
