@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGradM" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F1B52" />
+      <stop offset="100%" stop-color="#070D29" />
+    </linearGradient>
+    <linearGradient id="accentGradM" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF7A2E" />
+      <stop offset="100%" stop-color="#FF5E00" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-Bleed Solid Background for Maskable Safe-Zone Compliance -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#bgGradM)" />
+
+  <!-- Centered Artwork strictly within 70% Safe Zone (~76px margin all sides) -->
+  <rect x="164" y="88" width="184" height="10" rx="5" fill="url(#accentGradM)" />
+
+  <path d="M158 118 C147 118 139 126 139 137 L139 376 C139 387 147 395 158 395 L354 395 C365 395 373 387 373 376 L373 176 L315 118 Z" fill="#FFFFFF" />
+  <path d="M315 118 L315 164 C315 171 320 176 327 176 L373 176 Z" fill="#E2E8F0" />
+
+  <rect x="166" y="148" width="114" height="18" rx="5" fill="#0A1238" />
+  <rect x="166" y="178" width="76" height="8" rx="4" fill="#FF5E00" />
+
+  <rect x="166" y="210" width="180" height="11" rx="5.5" fill="#CBD5E1" />
+  <rect x="166" y="235" width="144" height="11" rx="5.5" fill="#E2E8F0" />
+  <rect x="166" y="260" width="180" height="11" rx="5.5" fill="#CBD5E1" />
+
+  <rect x="166" y="298" width="180" height="44" rx="11" fill="url(#accentGradM)" />
+  <text x="256" y="328" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="22" fill="#FFFFFF" letter-spacing="1.5">ZN AED</text>
+</svg>

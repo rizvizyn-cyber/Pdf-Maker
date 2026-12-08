@@ -1,0 +1,9 @@
+{
+  "appId": "com.zahratalnouf.quotation",
+  "appName": "Zahrat Quote",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}

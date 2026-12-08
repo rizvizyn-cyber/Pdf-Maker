@@ -28,6 +28,7 @@ import {
 import { AccountModal } from './components/AccountModal';
 import { InvoiceEditor, WizardStep } from './components/InvoiceEditor';
 import { InvoiceSheet } from './components/InvoiceSheet';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { DrawerSection, SavedDrawer } from './components/SavedDrawer';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { auth } from './firebase';
@@ -2168,6 +2169,7 @@ export default function App() {
                 <Moon className="w-3.5 h-3.5" />
               )}
             </button>
+            <PWAInstallButton />
             <motion.button
               whileTap={{ scale: 0.97 }}
               type="button"
@@ -2618,6 +2620,7 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
+        <OfflineIndicator />
       </div>
     </MotionConfig>
   );
