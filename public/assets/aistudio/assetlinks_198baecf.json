@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.pdf_maker_three.twa",
+        "sha256_cert_fingerprints": ["BE:58:79:90:64:CB:B3:C8:F2:F5:75:08:3F:DC:0C:6E:F7:77:75:57:5F:6A:DB:EB:E0:B7:35:D7:9A:5D:E9:77"]
+      }
+    }]
