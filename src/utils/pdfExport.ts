@@ -117,16 +117,32 @@ export async function copyQuotationImageToClipboard(dataUrl: string): Promise<bo
   }
 }
 
+export function canSharePdfFile(file: File | null | undefined): boolean {
+  if (!file) return false;
+  if (
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    return navigator.canShare({ files: [file] });
+  } catch {
+    return false;
+  }
+}
+
 export async function downloadInvoicePdf(
   element: HTMLElement,
   clientName: string,
   quotationNo: string,
   prebuiltPdf?: BuiltPdfResult | null
-): Promise<string> {
-  const { pdf, filename } =
+): Promise<BuiltPdfResult> {
+  const built =
     prebuiltPdf ?? (await buildQuotationPdf(element, clientName, quotationNo));
-  pdf.save(filename);
-  return filename;
+  built.pdf.save(built.filename);
+  return built;
 }
 
 export function formatWhatsAppSummary(doc: QuotationDocument): string {

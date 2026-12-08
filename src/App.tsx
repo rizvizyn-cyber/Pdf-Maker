@@ -21,6 +21,7 @@ import {
   Moon,
   Printer,
   RefreshCw,
+  Share2,
   Sun,
   UserCheck,
   WifiOff,
@@ -101,6 +102,7 @@ import {
   buildQuotationPdf,
   buildQuotationPrintSignature,
   BuiltPdfResult,
+  canSharePdfFile,
   downloadInvoicePdf,
   formatWhatsAppSummary,
   shareQuotationOnWhatsApp,
@@ -169,6 +171,10 @@ function extractReadableSyncError(err: unknown): string {
 interface ToastState {
   type: 'success' | 'error';
   message: string;
+  actionLabel?: string;
+  shareFile?: File;
+  shareTitle?: string;
+  shareText?: string;
 }
 
 export default function App() {
@@ -288,13 +294,18 @@ export default function App() {
 
   const cloudQuotationSummariesRef = useRef<CloudQuotationSummary[]>([]);
 
-  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
-    setToast({ message, type });
+  const showToast = (
+    message: string,
+    type: 'success' | 'error' = 'success',
+    action?: Pick<ToastState, 'actionLabel' | 'shareFile' | 'shareTitle' | 'shareText'>
+  ) => {
+    setToast({ message, type, ...action });
   };
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3500);
+    const durationMs = toast.shareFile ? 5500 : 3500;
+    const timer = window.setTimeout(() => setToast(null), durationMs);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -1460,7 +1471,7 @@ export default function App() {
         await new Promise((resolve) => setTimeout(resolve, 80));
       }
 
-      const filename = await downloadInvoicePdf(
+      const built = await downloadInvoicePdf(
         exportSheetRef.current,
         claimedDoc.client.name,
         claimedQuotationNo,
@@ -1469,7 +1480,18 @@ export default function App() {
 
       resetEditorAfterPdfExport(claimedDoc, followingNo);
 
-      showToast(`Downloaded ${filename} · Quotation #${claimedQuotationNo} saved`);
+      showToast(
+        `Downloaded ${built.filename} · Quotation #${claimedQuotationNo} saved`,
+        'success',
+        canSharePdfFile(built.file)
+          ? {
+              actionLabel: 'Share / Open',
+              shareFile: built.file,
+              shareTitle: `${claimedDoc.seller.documentTitle || 'Quotation'} #${claimedQuotationNo}`,
+              shareText: formatWhatsAppSummary(claimedDoc),
+            }
+          : undefined
+      );
     } catch (err) {
       console.error('PDF export failed:', err);
       showToast('PDF export failed. Please check database connection.', 'error');
@@ -1673,12 +1695,23 @@ export default function App() {
         showToast('Could not prepare historical PDF sheet.', 'error');
         return;
       }
-      const filename = await downloadInvoicePdf(
+      const built = await downloadInvoicePdf(
         savedExportSheetRef.current,
         fullDoc.client.name,
         fullDoc.meta.quotationNo
       );
-      showToast(`Downloaded ${filename}`);
+      showToast(
+        `Downloaded ${built.filename}`,
+        'success',
+        canSharePdfFile(built.file)
+          ? {
+              actionLabel: 'Share / Open',
+              shareFile: built.file,
+              shareTitle: `${fullDoc.seller.documentTitle || 'Quotation'} #${fullDoc.meta.quotationNo}`,
+              shareText: formatWhatsAppSummary(fullDoc),
+            }
+          : undefined
+      );
     } catch (err) {
       console.error('Saved PDF export failed:', err);
       showToast('Failed to export saved quotation PDF.', 'error');
@@ -2617,6 +2650,33 @@ export default function App() {
                 <CheckCircle2 className="w-4 h-4 text-[#FF5E00] shrink-0" />
               )}
               <span className="truncate">{toast.message}</span>
+              {toast.shareFile && toast.actionLabel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fileToShare = toast.shareFile;
+                    if (!fileToShare || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+                      return;
+                    }
+                    void navigator
+                      .share({
+                        files: [fileToShare],
+                        title: toast.shareTitle || 'Quotation PDF',
+                        text: toast.shareText || '',
+                      })
+                      .catch(() => {
+                        // Ignore user cancel
+                      })
+                      .finally(() => {
+                        setToast(null);
+                      });
+                  }}
+                  className="ml-1 inline-flex items-center gap-1 rounded-lg bg-[#FF5E00] hover:bg-[#e55400] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0 transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-3 h-3" />
+                  {toast.actionLabel}
+                </button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
